@@ -1,7 +1,7 @@
 // 오프라인 지원. 항상 최신 파일을 먼저 받아 오고(수정 사항이 바로 반영됨),
 // 네트워크가 없을 때만 저장해 둔 사본을 쓴다.
 const CACHE = 'hometraining-v1';
-const SHELL = ['./', 'index.html', 'css/app.css', 'js/app.js', 'js/engine.js', 'js/store.js', 'js/voice.js',
+const SHELL = ['./', 'index.html', 'css/app.css', 'css/intro.css', 'js/app.js', 'js/intro.js', 'js/engine.js', 'js/store.js', 'js/voice.js',
   'js/defaults.js', 'manifest.webmanifest', 'icons/icon-192.png', 'icons/icon-512.png'];
 
 self.addEventListener('install', (e) => {

@@ -1,0 +1,16 @@
+/* 앱을 새로 열 때 한 번 나오는 시작 애니메이션(약 1.8초): 링이 채워지고 → 이름이 떠오르고 → 링이 커지며 홈이 열린다.
+   CSS만으로 끝나고 사라지므로 스크립트가 실패해도 화면을 가리지 않는다. 누르면 건너뛴다(js/intro.js). */
+#intro{position:fixed;inset:0;z-index:10;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:min(7vmin,36px);overflow:hidden;animation:intro-end 0s 1.9s both}
+#intro::before{content:'';position:absolute;inset:0;background:var(--bg);animation:intro-fade .35s 1.5s both}
+#intro svg{position:relative;width:min(46vmin,240px);overflow:visible;animation:intro-open .5s 1.35s cubic-bezier(.6,0,.9,.4) both}
+#intro circle{fill:none;stroke:#232933;stroke-width:14}
+#intro .fill{stroke:var(--ac);stroke-dasharray:101;animation:intro-draw .8s cubic-bezier(.6,0,.2,1) both}
+#intro g{transform-origin:50px 50px;animation:intro-pop .3s .8s both}
+#intro b{position:relative;font-size:min(8.5vmin,40px);letter-spacing:-.02em;animation:intro-up .45s .6s cubic-bezier(.2,.8,.2,1) backwards,intro-fade .25s 1.35s forwards}
+@keyframes intro-draw{from{stroke-dashoffset:101}to{stroke-dashoffset:0}}
+@keyframes intro-pop{50%{transform:scale(1.08)}}
+@keyframes intro-up{from{opacity:0;transform:translateY(20px)}}
+@keyframes intro-open{to{transform:scale(7);opacity:0}}
+@keyframes intro-fade{to{opacity:0}}
+@keyframes intro-end{to{visibility:hidden}}
+@media (prefers-reduced-motion:reduce){#intro{display:none}}
