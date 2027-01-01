@@ -4,15 +4,15 @@
 export const POPULAR = ['스쿼트', '푸시업', '플랭크', '런지', '크런치'];
 
 // 새로 추가한 동작의 기본값
-export const NEW_EXERCISE = { reps: 10, rep: 4, gap: 2, speed: 1 };
+export const NEW_EXERCISE = { ready: 3, reps: 10, rep: 4, gap: 2, speed: 1 };
 
 // 처음 실행했을 때의 루틴
 export const DEFAULT_ROUTINE = [
-  { name: '스쿼트', reps: 15, rep: 4, gap: 2, speed: 1 },
-  { name: '푸시업', reps: 12, rep: 3, gap: 2, speed: 1 },
-  { name: '플랭크', reps: 3, rep: 40, gap: 20, speed: 1 },
-  { name: '런지', reps: 20, rep: 4, gap: 2, speed: 1 },
+  { name: '스쿼트', ready: 3, reps: 15, rep: 4, gap: 2, speed: 1 },
+  { name: '푸시업', ready: 3, reps: 12, rep: 3, gap: 2, speed: 1 },
+  { name: '플랭크', ready: 3, reps: 3, rep: 40, gap: 20, speed: 1 },
+  { name: '런지', ready: 3, reps: 20, rep: 4, gap: 2, speed: 1 },
 ];
 
 // 입력 허용 범위 [최소, 최대]
-export const LIMITS = { reps: [1, 200], rep: [1, 600], gap: [0, 600], rest: [0, 300] };
+export const LIMITS = { ready: [0, 60], reps: [1, 200], rep: [1, 600], gap: [0, 600], rest: [0, 300] };

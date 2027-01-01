@@ -26,7 +26,7 @@ const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const fmt = (s) => { s = Math.max(0, Math.floor(s + 1e-6)); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); };
 const clamp = (v, [lo, hi]) => Math.min(hi, Math.max(lo, v));
-const spec = (e) => `${e.reps}회 · 회당 ${e.rep}초 · 간격 ${e.gap}초` + (e.speed !== 1 ? ` · ${e.speed}×` : '');
+const spec = (e) => (e.ready ? `준비 ${e.ready}초 · ` : '') + `${e.reps}회 · 회당 ${e.rep}초 · 간격 ${e.gap}초` + (e.speed !== 1 ? ` · ${e.speed}×` : '');
 const modeLabel = (m) => (m === 'auto' ? '자동' : '수동');
 
 function say(text) {
@@ -49,7 +49,9 @@ document.addEventListener('visibilitychange', () => { if (run && document.visibi
 function handle(events) {
   for (const ev of events) {
     const r = cur().routine;
-    if (ev.type === 'exStart') { ui.view = 'run'; render(); say(`${r[ev.i].name} ${r[ev.i].reps}회, 시작합니다. 1`); }
+    if (ev.type === 'exStart') { ui.view = 'run'; render(); if (ev.ready > 3) say(`${r[ev.i].name} ${r[ev.i].reps}회, 준비하세요`); }
+    else if (ev.type === 'readyTick') say(String(ev.sec));
+    else if (ev.type === 'go') say(r[ev.i].ready ? `시작! ${r[ev.i].name} ${r[ev.i].reps}회` : `${r[ev.i].name} ${r[ev.i].reps}회, 시작합니다. 1`);
     else if (ev.type === 'rep') say(String(ev.n));
     else if (ev.type === 'goal') { render(); say('목표 횟수 완료. 동작 완료 버튼을 눌러 주세요'); }
     else if (ev.type === 'exDone') {
@@ -57,7 +59,7 @@ function handle(events) {
       ui.view = 'rest'; render();
       say(cur().mode === 'auto' && cur().rest > 0 ? `${e.name} 완료. ${cur().rest}초 휴식 후 ${n.name} 시작합니다` : `${e.name} 완료. 다음은 ${n.name}입니다`);
     }
-    else if (ev.type === 'restTick') say(String(ev.sec));
+    else if (ev.type === 'restTick') { if (!r[run.i + 1].ready) say(String(ev.sec)); } // 준비 카운트가 있으면 3-2-1을 두 번 세지 않는다
     else if (ev.type === 'finished') {
       ui.summary = { time: run.totEl, done: run.done.slice() };
       run = null; keepAwake(false); ui.view = 'done'; render();
@@ -112,9 +114,9 @@ const V = {
   edit() {
     const e = cur().routine[ui.edit];
     const st = (lab, sub, f, u) => `<div class="card row between" style="padding-right:10px"><div><b>${lab}</b><div class="xs mut">${sub}</div></div><div class="row" style="gap:2px"><button class="step" data-act="step" data-f="${f}" data-d="-1" aria-label="${lab} 줄이기">−</button><input class="numin" id="f_${f}" type="number" inputmode="numeric" value="${e[f]}" data-f="${f}" aria-label="${lab}"><span class="xs mut" style="width:14px">${u}</span><button class="step" data-act="step" data-f="${f}" data-d="1" aria-label="${lab} 늘리기">+</button></div></div>`;
-    return `<div class="v">${header('동작 설정')}
+    return `<div class="v tight">${header('동작 설정')}
  <label class="sm mut" for="f_name">동작명</label><input class="txt" id="f_name" type="text" value="${esc(e.name)}" style="font-weight:700;font-size:18px">
- ${st('횟수', '반복할 횟수', 'reps', '회')}${st('횟수당 시간', '1회 동작에 쓰는 시간', 'rep', '초')}${st('횟수 간 간격', '다음 회까지 쉬는 시간', 'gap', '초')}
+ ${st('준비 시간', '시작 전 3-2-1 카운트', 'ready', '초')}${st('횟수', '반복할 횟수', 'reps', '회')}${st('횟수당 시간', '1회 동작에 쓰는 시간', 'rep', '초')}${st('횟수 간 간격', '다음 회까지 쉬는 시간', 'gap', '초')}
  <div class="card" style="display:flex;flex-direction:column;gap:10px"><div><b>속도</b><div class="xs mut">횟수당 시간과 간격에 적용되는 배율</div></div><div class="seg" style="background:var(--bg)">${[[0.8, '느리게'], [1, '보통'], [1.2, '빠르게']].map(([v, l]) => `<button style="font-size:12px" class="${e.speed === v ? 'on' : ''}" data-act="speed" data-s="${v}">${l} ${v.toFixed(1)}×</button>`).join('')}</div></div>
  <div class="row between" style="border:1px solid var(--line);border-radius:16px;padding:14px 16px"><span class="sm mut">이 동작 예상 시간</span><span class="num" id="est" style="font-size:26px;color:var(--ac)">${fmt(E.exDur(e))}</span></div>
  <div class="grow"></div><div class="row"><button class="btn big" data-act="del" style="color:var(--red);font-size:16px;font-weight:500;background:var(--card)">삭제</button><button class="btn pri big" style="flex:1" data-act="go" data-v="home">저장</button></div></div>`;
@@ -127,7 +129,7 @@ const V = {
       return `<div class="item" style="padding-right:8px"><b style="flex:1">${esc(p)}</b>${has ? `<span class="row sm" style="color:var(--ac);padding:0 10px;gap:6px">${ICON.chk}추가됨</span>` : `<button class="btn pri" data-act="addp" data-n="${esc(p)}">+ 추가</button>`}</div>`;
     }).join('')}</div>
  <label class="sm mut" for="custom" style="margin-top:8px">직접 입력</label><div class="row"><input class="txt" id="custom" type="text" placeholder="동작명 입력 (예: 버피)" style="height:56px"><button class="btn" data-act="addc" style="min-height:56px;flex-shrink:0;font-weight:700">+ 추가</button></div>
- <div class="xs mut" style="line-height:1.5">추가한 동작은 기본값(${NEW_EXERCISE.reps}회 · 회당 ${NEW_EXERCISE.rep}초 · 간격 ${NEW_EXERCISE.gap}초)으로 들어가며, 목록에서 눌러 바로 수정할 수 있습니다.</div>
+ <div class="xs mut" style="line-height:1.5">추가한 동작은 기본값(준비 ${NEW_EXERCISE.ready}초 · ${NEW_EXERCISE.reps}회 · 회당 ${NEW_EXERCISE.rep}초 · 간격 ${NEW_EXERCISE.gap}초)으로 들어가며, 목록에서 눌러 바로 수정할 수 있습니다.</div>
  <div class="grow"></div><button class="btn pri big" data-act="go" data-v="home">완료</button></div>`;
   },
 
@@ -146,12 +148,12 @@ const V = {
     const s = cur(), e = s.routine[run.i], n = s.routine[run.i + 1];
     return `<div class="run">${sideHtml()}<div class="v stage now">${topBar(`${run.i + 1} / ${s.routine.length}`)}${bars(run.i, run.i)}
  <h1 class="exname">${esc(e.name)}</h1>
- <div class="ringbox"><div class="ring"><svg aria-hidden="true" viewBox="0 0 280 280"><circle cx="140" cy="140" r="126" fill="none" stroke="#1D222B" stroke-width="16"/><circle id="ring" cx="140" cy="140" r="126" fill="none" stroke="#C6F24E" stroke-width="16" stroke-linecap="round" stroke-dasharray="0 ${C}" stroke-opacity="0" transform="rotate(-90 140 140)"/></svg><div><span class="num" id="cnt" >1</span><span class="mut of">/ ${e.reps} 회</span></div></div></div>
+ <div class="ringbox"><div class="ring"><svg aria-hidden="true" viewBox="0 0 280 280"><circle cx="140" cy="140" r="126" fill="none" stroke="#1D222B" stroke-width="16"/><circle id="ring" cx="140" cy="140" r="126" fill="none" stroke="#C6F24E" stroke-width="16" stroke-linecap="round" stroke-dasharray="0 ${C}" stroke-opacity="0" transform="rotate(-90 140 140)"/></svg><div><span class="num" id="cnt" >1</span><span class="mut of" id="of">/ ${e.reps} 회</span></div></div></div>
  <div class="card row" style="align-self:center;padding:8px 16px"><span class="sm mut" id="phLbl">이번 회</span><span class="num" id="repLeft" style="font-size:20px"></span></div>
  <div class="two"><div class="card"><div class="sm mut">이 동작</div><div class="num" style="font-size:24px"><span id="exT">0:00</span><span class="sm mut" style="font-weight:500"> / ${fmt(E.exDur(e))}</span></div></div><div class="card"><div class="sm mut">전체 누적</div><div class="num" style="font-size:24px"><span id="totT">0:00</span><span class="sm mut" style="font-weight:500"> / ${fmt(E.totalDur(s.routine, s.rest))}</span></div></div></div>
  ${capHtml()}
  <div class="sm mut" style="text-align:center">${n ? '다음 · ' + esc(n.name) + ' ' + n.reps + '회' : '마지막 동작'}</div>
- <div class="row"><button class="btn big" data-act="pause" id="pauseBtn" style="background:var(--card);font-size:15px;width:118px"></button><button class="btn pri big" style="flex:1" data-act="skip">동작 완료</button></div></div></div>`;
+ <div class="row"><button class="btn big" data-act="pause" id="pauseBtn" style="background:var(--card);font-size:15px;width:118px"></button><button class="btn pri big" style="flex:1" id="skipBtn" data-act="skip">동작 완료</button></div></div></div>`;
   },
 
   rest() {
@@ -177,19 +179,27 @@ const V = {
 function render() { $('app').innerHTML = V[ui.view](); live(); }
 
 // 매 틱마다 바뀌는 숫자만 갱신한다(버튼을 다시 그리면 누르는 도중 클릭이 사라질 수 있다).
+const GO_SEC = 0.8;
 function live() {
   if (!run) return;
   const pb = $('pauseBtn'); if (pb) pb.innerHTML = run.paused ? ICON.play + ' 계속' : ICON.pause + ' 일시 중지';
   const tt = $('totT'); if (tt) tt.textContent = fmt(run.totEl);
   if (ui.view === 'run') {
     const e = cur().routine[run.i];
-    $('cnt').textContent = run.rep; $('exT').textContent = fmt(run.exEl);
+    const ready = run.phase === 'ready';
+    // 준비 카운트 직후 잠깐 "시작"을 크게 보여 준다. 횟수는 그 아래에 1로 표시된다.
+    const go = e.ready > 0 && run.rep === 1 && run.phase === 'rep' && run.exEl < GO_SEC;
+    $('cnt').textContent = ready ? Math.ceil(run.left - 1e-9) : go ? '시작' : run.rep;
+    $('cnt').className = 'num' + (ready || go ? ' sig' : '') + (go ? ' go' : '');
+    $('of').textContent = ready ? '준비' : `${go ? '1 ' : ''}/ ${e.reps} 회`;
+    const sk = ready ? '바로 시작' : '동작 완료'; if ($('skipBtn').textContent !== sk) $('skipBtn').textContent = sk;
+    $('exT').textContent = fmt(run.exEl);
     // rep 단계에서는 run.rep 회가 아직 진행 중이므로 원은 그 앞 회까지만 채우고 진행분을 더한다.
     const frac = run.phase === 'rep' ? -run.left / (e.rep / e.speed) : 0;
-    const dash = C * Math.min(1, (run.rep + frac) / e.reps);
+    const dash = C * Math.min(1, ready ? run.left / e.ready : (run.rep + frac) / e.reps);
     $('ring').setAttribute('stroke-dasharray', dash.toFixed(1) + ' ' + C);
     $('ring').setAttribute('stroke-opacity', dash < 2 ? 0 : 1);
-    $('phLbl').textContent = run.paused ? '일시 중지됨' : run.phase === 'gap' ? '간격' : run.phase === 'wait' ? '목표 완료' : '이번 회';
+    $('phLbl').textContent = run.paused ? '일시 중지됨' : ready ? '준비 시간' : run.phase === 'gap' ? '간격' : run.phase === 'wait' ? '목표 완료' : '이번 회';
     $('repLeft').textContent = run.phase === 'wait' ? '완료 버튼을 누르세요' : Math.max(0, Math.ceil(run.left)) + '초 남음';
   } else if (ui.view === 'rest') {
     const n = $('restN'); if (n) n.textContent = Math.max(0, Math.ceil(run.left));
@@ -255,7 +265,12 @@ const ACT = {
   start: startRoutine,
   quit: quitRoutine,
   pause() { if (run) { say(E.togglePause(run) ? '일시 중지' : '다시 시작합니다'); live(); } },
-  skip() { if (run) handle(E.completeExercise(run, cur())); },
+  skip() {
+    if (!run) return;
+    if (run.phase === 'ready') { handle(E.skipReady(run, cur())); live(); return; }
+    if (cur().routine[run.i].ready && run.exEl < GO_SEC) return; // "바로 시작"을 두 번 눌러 동작이 끝나는 것을 막는다
+    handle(E.completeExercise(run, cur()));
+  },
   now() { if (run) handle(E.startNext(run, cur())); },
   plus() { if (run) { E.addRest(run, 10); live(); } },
 };

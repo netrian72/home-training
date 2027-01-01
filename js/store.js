@@ -3,7 +3,7 @@
 import { SPEEDS } from './engine.js';
 import { DEFAULT_ROUTINE, LIMITS } from './defaults.js';
 
-export const SCHEMA = 1;
+export const SCHEMA = 2;
 const KEY = 'hometraining.settings';
 
 const clampInt = (v, [lo, hi], dflt) => {
@@ -16,6 +16,7 @@ function cleanExercise(e) {
   if (!e || typeof e !== 'object') throw new Error('동작 형식이 올바르지 않습니다');
   return {
     name: cleanName(e.name, '이름 없는 동작'),
+    ready: clampInt(e.ready, LIMITS.ready, 3),
     reps: clampInt(e.reps, LIMITS.reps, 10),
     rep: clampInt(e.rep, LIMITS.rep, 4),
     gap: clampInt(e.gap, LIMITS.gap, 2),
@@ -44,7 +45,8 @@ export function defaults() {
 export function migrate(raw) {
   if (!raw || typeof raw !== 'object') throw new Error('설정 파일 형식이 올바르지 않습니다');
   if (raw.schema > SCHEMA) throw new Error('더 새로운 버전의 앱에서 만든 설정 파일입니다');
-  // schema 1 → 2 같은 변환은 여기에 순서대로 추가한다.
+  // schema 1 → 2: 동작마다 준비 시간(ready) 추가. 없으면 cleanExercise가 3초로 채운다.
+  // 이후의 형식 변환은 여기에 순서대로 추가한다.
   return {
     schema: SCHEMA,
     current: cleanSetting(raw.current),

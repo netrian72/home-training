@@ -1,6 +1,7 @@
 // 타이머 진행 로직. 화면·음성·저장과 무관한 순수 함수만 둔다 (tests/engine.test.js 로 검증).
 //
 // run.phase:
+//   ready    동작 시작 전 준비 카운트다운 (3-2-1-시작)
 //   rep      1회 동작 수행 중        gap       횟수 사이 간격
 //   wait     (수동) 목표 횟수 완료, 완료 버튼 대기
 //   rest     (자동) 동작 간 휴식 카운트다운
@@ -12,20 +13,38 @@
 
 export const SPEEDS = [0.8, 1, 1.2];
 
-// 한 동작의 예상 시간(초). 마지막 회 뒤에는 간격이 없다.
+// 한 동작의 예상 시간(초). 마지막 회 뒤에는 간격이 없다. 준비 시간은 전체 시간에만 더한다.
 export const exDur = (e) => (e.reps * e.rep + (e.reps - 1) * e.gap) / e.speed;
 
+export const readyOf = (e) => e.ready || 0;
+
 export const totalDur = (routine, rest) =>
-  routine.reduce((a, e) => a + exDur(e), 0) + rest * Math.max(0, routine.length - 1);
+  routine.reduce((a, e) => a + readyOf(e) + exDur(e), 0) + rest * Math.max(0, routine.length - 1);
 
 export function createRun() {
   return { i: 0, rep: 0, phase: 'idle', left: 0, exEl: 0, totEl: 0, paused: false, done: [], lastSec: 0 };
 }
 
 export function startExercise(run, cfg, i) {
-  const e = cfg.routine[i];
-  Object.assign(run, { i, rep: 1, phase: 'rep', left: e.rep / e.speed, exEl: 0, paused: false });
-  return [{ type: 'exStart', i }];
+  const ready = readyOf(cfg.routine[i]);
+  Object.assign(run, { i, rep: 0, exEl: 0, paused: false });
+  if (ready <= 0) return [{ type: 'exStart', i, ready }, ...beginReps(run, cfg)];
+  Object.assign(run, { phase: 'ready', left: ready, lastSec: Math.ceil(ready) });
+  const ev = [{ type: 'exStart', i, ready }];
+  if (run.lastSec <= 3) ev.push({ type: 'readyTick', sec: run.lastSec });
+  return ev;
+}
+
+// 준비가 끝나고 1회가 시작되는 순간
+function beginReps(run, cfg) {
+  const e = cfg.routine[run.i];
+  Object.assign(run, { rep: 1, phase: 'rep', left: e.rep / e.speed, paused: false });
+  return [{ type: 'go', i: run.i }];
+}
+
+// 준비 중 "바로 시작"
+export function skipReady(run, cfg) {
+  return run.phase === 'ready' ? beginReps(run, cfg) : [];
 }
 
 // 현재 동작을 끝낸다. 자동 종료와 "동작 완료" 버튼(강제 넘김)이 함께 쓴다.
@@ -61,7 +80,7 @@ export function addRest(run, sec) {
 
 // "일시 중지" / "계속". 바뀐 뒤의 paused 값을 돌려준다.
 export function togglePause(run) {
-  if (['rep', 'gap', 'rest'].includes(run.phase)) run.paused = !run.paused;
+  if (['ready', 'rep', 'gap', 'rest'].includes(run.phase)) run.paused = !run.paused;
   return run.paused;
 }
 
@@ -85,6 +104,12 @@ export function tick(run, cfg, dt) {
         run.phase = 'rep'; run.left = e.rep / e.speed;
         ev.push({ type: 'rep', n: ++run.rep });
       }
+    } else if (run.phase === 'ready') {
+      const step = Math.min(dt, run.left);
+      run.left -= step; run.totEl += step; dt -= step;
+      if (run.left <= 1e-9) { ev.push(...beginReps(run, cfg)); continue; }
+      const s = Math.ceil(run.left - 1e-9);
+      if (s !== run.lastSec) { run.lastSec = s; if (s <= 3) ev.push({ type: 'readyTick', sec: s }); }
     } else if (run.phase === 'rest') {
       const step = Math.min(dt, run.left);
       run.left -= step; run.totEl += step; dt -= step;

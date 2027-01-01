@@ -51,7 +51,7 @@ test('수동: 목표 횟수 뒤 완료 버튼을, 그 뒤 시작 버튼을 기�
   assert.deepEqual(types(E.completeExercise(r, c)), ['exDone']);
   assert.equal(r.phase, 'restwait');
   E.tick(r, c, 50); assert.equal(r.phase, 'restwait');
-  assert.deepEqual(types(E.startNext(r, c)), ['exStart']);
+  assert.deepEqual(types(E.startNext(r, c)), ['exStart', 'go']);
   assert.equal(r.i, 1);
 });
 
@@ -77,7 +77,7 @@ test('강제 넘김: 동작 완료는 도중에도, 바로 시작은 휴식 중�
 
 test('휴식 0초면 쉬지 않고 바로 다음 동작', () => {
   const c = cfg('auto', 0); const r = begin(c);
-  assert.deepEqual(types(E.tick(r, c, 16)), ['rep', 'rep', 'exDone', 'exStart']);
+  assert.deepEqual(types(E.tick(r, c, 16)), ['rep', 'rep', 'exDone', 'exStart', 'go']);
 });
 
 test('간격 0초여도 매 회가 시작될 때 한 번씩 센다', () => {
@@ -96,8 +96,29 @@ test('휴식 마지막 3초는 카운트 이벤트를 낸다', () => {
 
 test('설정: 범위를 벗어난 값은 보정하고, 잘못된 파일은 거부한다', () => {
   const s = cleanSetting({ name: ' x ', mode: '?', rest: 9999, routine: [{ name: '', reps: 0, rep: 'a', gap: -5, speed: 3 }] });
-  assert.deepEqual(s, { name: 'x', mode: 'auto', voice: true, rest: 300, routine: [{ name: '이름 없는 동작', reps: 1, rep: 4, gap: 0, speed: 1 }] });
+  assert.deepEqual(s, { name: 'x', mode: 'auto', voice: true, rest: 300, routine: [{ name: '이름 없는 동작', ready: 3, reps: 1, rep: 4, gap: 0, speed: 1 }] });
   assert.throws(() => migrate({ schema: 1, current: { routine: 'no' } }));
   assert.throws(() => migrate({ schema: 99, current: defaults().current }));
   assert.deepEqual(migrate(JSON.parse(JSON.stringify(defaults()))), defaults());
+});
+
+test('준비 시간: 3-2-1을 센 뒤 1회가 시작되고, 전체 시간에만 더해진다', () => {
+  const c = cfg(); c.routine[0].ready = 3; c.routine[1].ready = 5;
+  assert.equal(E.totalDur(c.routine, 30), 71 + 8);
+  const r = E.createRun();
+  assert.deepEqual(E.startExercise(r, c, 0), [{ type: 'exStart', i: 0, ready: 3 }, { type: 'readyTick', sec: 3 }]);
+  assert.equal(r.phase, 'ready'); assert.equal(r.rep, 0);
+  assert.deepEqual(E.tick(r, c, 1), [{ type: 'readyTick', sec: 2 }]);
+  E.togglePause(r); E.tick(r, c, 100); assert.equal(r.left, 2); E.togglePause(r);
+  assert.deepEqual(E.tick(r, c, 1), [{ type: 'readyTick', sec: 1 }]);
+  assert.deepEqual(E.tick(r, c, 1), [{ type: 'go', i: 0 }]);
+  assert.equal(r.rep, 1); assert.equal(r.phase, 'rep'); assert.equal(r.exEl, 0); assert.equal(r.totEl, 3);
+  E.tick(r, c, 16 + 30); assert.equal(r.i, 1); assert.equal(r.phase, 'ready'); assert.equal(r.left, 5);
+  assert.deepEqual(types(E.skipReady(r, c)), ['go']);
+  assert.equal(r.rep, 1); assert.deepEqual(E.skipReady(r, c), []);
+});
+
+test('설정: 준비 시간이 없던 예전 설정은 3초로 읽는다', () => {
+  const s = migrate({ schema: 1, current: { routine: [{ name: 'A', reps: 7 }] } });
+  assert.equal(s.current.routine[0].ready, 3); assert.equal(s.current.routine[0].reps, 7);
 });
