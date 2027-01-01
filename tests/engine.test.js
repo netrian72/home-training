@@ -1,0 +1,93 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import * as E from '../js/engine.js';
+import { migrate, defaults, cleanSetting } from '../js/store.js';
+
+const routine = () => [
+  { name: 'A', reps: 3, rep: 4, gap: 2, speed: 1 },
+  { name: 'B', reps: 2, rep: 10, gap: 5, speed: 1 },
+];
+const cfg = (mode = 'auto', rest = 30) => ({ mode, rest, routine: routine() });
+const begin = (c) => { const r = E.createRun(); E.startExercise(r, c, 0); return r; };
+const types = (ev) => ev.map((e) => e.type);
+
+test('예상 시간: 마지막 회 뒤에는 간격이 없다', () => {
+  assert.equal(E.exDur({ reps: 3, rep: 4, gap: 2, speed: 1 }), 16);
+  assert.equal(E.exDur({ reps: 15, rep: 4, gap: 2, speed: 1 }), 88);
+  assert.equal(E.totalDur(routine(), 30), 16 + 25 + 30);
+});
+
+test('속도 배율은 횟수당 시간과 간격을 함께 줄인다', () => {
+  assert.ok(Math.abs(E.exDur({ reps: 3, rep: 4, gap: 2, speed: 1.2 }) - 16 / 1.2) < 1e-9);
+});
+
+test('자동: 횟수 → 휴식 → 다음 동작 → 종료 순으로 넘어간다', () => {
+  const c = cfg(); const r = begin(c);
+  assert.deepEqual(types(E.tick(r, c, 4)), ['rep']);
+  assert.equal(r.rep, 1); assert.equal(r.phase, 'gap');
+  assert.deepEqual(types(E.tick(r, c, 12)), ['rep', 'exDone']);
+  assert.equal(r.phase, 'rest'); assert.equal(r.done[0].reps, 3); assert.equal(r.done[0].time, 16);
+  assert.ok(types(E.tick(r, c, 30)).includes('exStart'));
+  assert.equal(r.i, 1); assert.equal(r.phase, 'rep');
+  assert.ok(types(E.tick(r, c, 25)).includes('finished'));
+  assert.ok(Math.abs(r.totEl - E.totalDur(c.routine, c.rest)) < 1e-6);
+});
+
+test('자동: 큰 시간 간격이 한 번에 들어와도 끝까지 순서대로 처리한다', () => {
+  const c = cfg(); const r = begin(c);
+  const ev = types(E.tick(r, c, 1000));
+  assert.equal(ev.at(-1), 'finished');
+  assert.ok(Math.abs(r.totEl - 71) < 1e-6);
+});
+
+test('수동: 목표 횟수 뒤 완료 버튼을, 그 뒤 시작 버튼을 기다린다', () => {
+  const c = cfg('manual'); const r = begin(c);
+  assert.ok(types(E.tick(r, c, 100)).includes('goal'));
+  assert.equal(r.phase, 'wait'); assert.equal(r.exEl, 16);
+  E.tick(r, c, 50); assert.equal(r.totEl, 16);          // 대기 중에는 시간이 가지 않는다
+  assert.deepEqual(types(E.completeExercise(r, c)), ['exDone']);
+  assert.equal(r.phase, 'restwait');
+  E.tick(r, c, 50); assert.equal(r.phase, 'restwait');
+  assert.deepEqual(types(E.startNext(r, c)), ['exStart']);
+  assert.equal(r.i, 1);
+});
+
+test('일시 중지: 실행 중과 휴식 중 모두 시간이 멈춘다', () => {
+  const c = cfg(); const r = begin(c);
+  E.tick(r, c, 1); assert.equal(E.togglePause(r), true);
+  E.tick(r, c, 100); assert.equal(r.exEl, 1);
+  assert.equal(E.togglePause(r), false);
+  E.tick(r, c, 15); assert.equal(r.phase, 'rest');
+  E.togglePause(r); E.tick(r, c, 100); assert.equal(r.left, 30);
+});
+
+test('강제 넘김: 동작 완료는 도중에도, 바로 시작은 휴식 중에 동작한다', () => {
+  const c = cfg(); const r = begin(c);
+  E.tick(r, c, 5);
+  E.completeExercise(r, c);
+  assert.equal(r.phase, 'rest'); assert.equal(r.done[0].reps, 1);
+  E.addRest(r, 10); assert.equal(r.left, 40);
+  E.startNext(r, c); assert.equal(r.i, 1); assert.equal(r.phase, 'rep');
+  assert.deepEqual(types(E.completeExercise(r, c)), ['finished']);
+  assert.deepEqual(E.startNext(r, c), []);
+});
+
+test('휴식 0초면 쉬지 않고 바로 다음 동작', () => {
+  const c = cfg('auto', 0); const r = begin(c);
+  assert.deepEqual(types(E.tick(r, c, 16)), ['rep', 'rep', 'exDone', 'exStart']);
+});
+
+test('휴식 마지막 3초는 카운트 이벤트를 낸다', () => {
+  const c = cfg(); const r = begin(c); E.tick(r, c, 16);
+  const secs = [];
+  for (let k = 0; k < 299; k++) for (const e of E.tick(r, c, 0.1)) if (e.type === 'restTick') secs.push(e.sec);
+  assert.deepEqual(secs, [3, 2, 1]);
+});
+
+test('설정: 범위를 벗어난 값은 보정하고, 잘못된 파일은 거부한다', () => {
+  const s = cleanSetting({ name: ' x ', mode: '?', rest: 9999, routine: [{ name: '', reps: 0, rep: 'a', gap: -5, speed: 3 }] });
+  assert.deepEqual(s, { name: 'x', mode: 'auto', voice: true, rest: 300, routine: [{ name: '이름 없는 동작', reps: 1, rep: 4, gap: 0, speed: 1 }] });
+  assert.throws(() => migrate({ schema: 1, current: { routine: 'no' } }));
+  assert.throws(() => migrate({ schema: 99, current: defaults().current }));
+  assert.deepEqual(migrate(JSON.parse(JSON.stringify(defaults()))), defaults());
+});

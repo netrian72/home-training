@@ -1,0 +1,269 @@
+// 화면과 입력 처리. 타이머 규칙은 engine.js, 저장은 store.js, 음성은 voice.js에 있다.
+import * as E from './engine.js';
+import { load, save, migrate, copySetting, SCHEMA } from './store.js';
+import { POPULAR, NEW_EXERCISE, LIMITS } from './defaults.js';
+import { speak, hush } from './voice.js';
+
+const C = 791.7; // 진행 링 둘레 (r=126)
+const ICON = {
+  back: '<svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 6l-6 6 6 6"/></svg>',
+  x: '<svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#9AA3AF" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>',
+  spk: '<svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 5L6 9H3v6h3l5 4V5z"/><path d="M15.5 8.5a5 5 0 010 7"/><path d="M18.5 5.5a9 9 0 010 13"/></svg>',
+  pause: '<svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"><path d="M8 5v14M16 5v14"/></svg>',
+  play: '<svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><path d="M7 4l13 8-13 8z"/></svg>',
+  chk: '<svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12l5 5 9-10"/></svg>',
+  chev: '<svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#9AA3AF" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6l6 6-6 6"/></svg>',
+};
+
+/* ---------- 상태 ---------- */
+let data = load();          // { schema, current, presets } — 저장되는 것
+let run = null;             // 진행 중인 루틴 (engine.js)
+const ui = { view: 'home', edit: -1, pname: '', cap: '', msg: '', summary: null };
+const cur = () => data.current;
+const persist = () => save(data);
+
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const fmt = (s) => { s = Math.max(0, Math.floor(s + 1e-6)); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); };
+const clamp = (v, [lo, hi]) => Math.min(hi, Math.max(lo, v));
+const spec = (e) => `${e.reps}회 · 회당 ${e.rep}초 · 간격 ${e.gap}초` + (e.speed !== 1 ? ` · ${e.speed}×` : '');
+const modeLabel = (m) => (m === 'auto' ? '자동' : '수동');
+
+function say(text) {
+  ui.cap = text;
+  const c = $('cap'); if (c) c.textContent = text;
+  if (cur().voice) speak(text);
+}
+
+/* ---------- 화면 꺼짐 방지 ---------- */
+let wake = null;
+async function keepAwake(on) {
+  try {
+    if (on && 'wakeLock' in navigator) { if (!wake) { wake = await navigator.wakeLock.request('screen'); wake.addEventListener('release', () => { wake = null; }); } }
+    else if (!on && wake) { await wake.release(); wake = null; }
+  } catch (e) { /* 지원하지 않는 환경 */ }
+}
+document.addEventListener('visibilitychange', () => { if (run && document.visibilityState === 'visible') keepAwake(true); });
+
+/* ---------- 진행 ---------- */
+function handle(events) {
+  for (const ev of events) {
+    const r = cur().routine;
+    if (ev.type === 'exStart') { ui.view = 'run'; render(); say(`${r[ev.i].name} ${r[ev.i].reps}회, 시작합니다`); }
+    else if (ev.type === 'rep') say(String(ev.n));
+    else if (ev.type === 'goal') { render(); say('목표 횟수 완료. 동작 완료 버튼을 눌러 주세요'); }
+    else if (ev.type === 'exDone') {
+      const e = r[ev.i], n = r[ev.i + 1];
+      ui.view = 'rest'; render();
+      say(cur().mode === 'auto' && cur().rest > 0 ? `${e.name} 완료. ${cur().rest}초 휴식 후 ${n.name} 시작합니다` : `${e.name} 완료. 다음은 ${n.name}입니다`);
+    }
+    else if (ev.type === 'restTick') say(String(ev.sec));
+    else if (ev.type === 'finished') {
+      ui.summary = { time: run.totEl, done: run.done.slice() };
+      run = null; keepAwake(false); ui.view = 'done'; render();
+      say('오늘의 루틴을 모두 완료했습니다. 수고하셨습니다');
+    }
+  }
+}
+function startRoutine() {
+  if (!cur().routine.length) return;
+  run = E.createRun(); keepAwake(true);
+  handle(E.startExercise(run, cur(), 0));
+}
+function quitRoutine() { hush(); run = null; keepAwake(false); ui.view = 'home'; render(); }
+
+let last = performance.now();
+setInterval(() => {
+  const now = performance.now(), dt = (now - last) / 1000; last = now;
+  if (!run) return;
+  handle(E.tick(run, cur(), dt));
+  live();
+}, 100);
+
+/* ---------- 화면 ---------- */
+const header = (title) => `<div class="row" style="margin-left:-10px;gap:2px"><button class="ic" data-act="go" data-v="home" aria-label="뒤로">${ICON.back}</button><h2>${title}</h2></div>`;
+const capHtml = () => `<div class="cap"><span style="color:${cur().voice ? 'var(--ac)' : 'var(--mut)'};display:flex">${ICON.spk}</span><span id="cap" class="${cur().voice ? '' : 'mut'}">${esc(ui.cap)}</span></div>`;
+const bars = (doneTo, c) => `<div class="bars">${cur().routine.map((_, i) => `<i class="${i < doneTo ? 'd' : i === c ? 'c' : ''}"></i>`).join('')}</div>`;
+const topBar = (label) => `<div class="row between"><div class="row"><span class="num" style="color:var(--ac);font-size:15px">${label}</span><span class="chip">${modeLabel(cur().mode)}</span></div>
+  <div class="row" style="gap:0;margin-right:-10px"><button class="ic" data-act="voice" aria-label="음성 가이드 ${cur().voice ? '끄기' : '켜기'}" style="color:${cur().voice ? 'var(--ac)' : 'var(--mut)'}">${ICON.spk}</button><button class="ic" data-act="quit" aria-label="루틴 종료">${ICON.x}</button></div></div>`;
+function sideHtml() {
+  return `<aside class="side"><div class="row between" style="min-height:44px"><b style="font-size:18px">오늘의 루틴</b><span class="chip">${modeLabel(cur().mode)}</span></div>` +
+    cur().routine.map((e, i) => {
+      const d = run.done[i], on = i === run.i && ui.view === 'run';
+      return `<div class="li ${on ? 'cur' : ''}"><span class="num idx" style="color:${d || on ? 'var(--ac)' : 'var(--mut)'}">${d ? ICON.chk : String(i + 1).padStart(2, '0')}</span><span style="flex:1;display:flex;flex-direction:column;gap:2px"><b style="font-size:15px;${d ? 'color:var(--mut)' : ''}">${esc(e.name)}</b><span class="xs mut">${d ? d.reps + '회 완료' : on ? '진행 중' : e.reps + '회'}</span></span><span class="num sm mut">${fmt(d ? d.time : E.exDur(e))}</span></div>`;
+    }).join('') + `</aside>`;
+}
+
+const V = {
+  home() {
+    const s = cur(), n = s.routine.length;
+    return `<div class="v">
+ <div class="row between" style="align-items:flex-end"><div><div class="sm mut">${esc(s.name)}</div><h1>오늘의 루틴</h1></div><button class="btn" data-act="go" data-v="presets">설정 저장</button></div>
+ <div class="card row between"><div><div class="sm mut">동작</div><div class="num" style="font-size:24px">${n}<span class="sm mut" style="font-weight:500"> 개</span></div></div><div><div class="sm mut">예상 시간</div><div class="num" style="font-size:24px">${fmt(E.totalDur(s.routine, s.rest))}</div></div>
+  <div><div class="sm mut">동작 간 휴식</div><div class="row" style="gap:4px"><button class="ic" data-act="rest" data-d="-5" aria-label="휴식 5초 줄이기" style="width:32px;font-size:20px">−</button><span class="num" style="font-size:20px">${s.rest}<span class="xs mut" style="font-weight:500">초</span></span><button class="ic" data-act="rest" data-d="5" aria-label="휴식 5초 늘리기" style="width:32px;font-size:20px">+</button></div></div></div>
+ <div class="seg"><button class="${s.mode === 'auto' ? 'on' : ''}" data-act="mode" data-m="auto">자동 진행</button><button class="${s.mode === 'manual' ? 'on' : ''}" data-act="mode" data-m="manual">수동 진행</button></div>
+ <div style="display:flex;flex-direction:column;gap:8px">${s.routine.map((e, i) => `<button class="item" data-act="edit" data-i="${i}"><span class="num idx">${String(i + 1).padStart(2, '0')}</span><span style="flex:1;display:flex;flex-direction:column;gap:2px"><b>${esc(e.name)}</b><span class="xs mut">${spec(e)}</span></span><span class="num sm mut">${fmt(E.exDur(e))}</span>${ICON.chev}</button>`).join('')}
+ <button class="dash" data-act="go" data-v="add">+ 동작 추가</button></div>
+ <div class="grow"></div>
+ <div class="row between" style="min-height:44px"><span class="row">${ICON.spk} 음성 가이드</span><button data-act="voice" aria-label="음성 가이드 ${s.voice ? '끄기' : '켜기'}" style="background:transparent;padding:7px 0"><span class="tog ${s.voice ? 'on' : ''}"><i></i></span></button></div>
+ <button class="btn pri big" data-act="start" ${n ? '' : 'disabled'}>루틴 시작</button></div>`;
+  },
+
+  edit() {
+    const e = cur().routine[ui.edit];
+    const st = (lab, sub, f, u) => `<div class="card row between" style="padding-right:10px"><div><b>${lab}</b><div class="xs mut">${sub}</div></div><div class="row" style="gap:2px"><button class="step" data-act="step" data-f="${f}" data-d="-1" aria-label="${lab} 줄이기">−</button><input class="numin" id="f_${f}" type="number" inputmode="numeric" value="${e[f]}" data-f="${f}" aria-label="${lab}"><span class="xs mut" style="width:14px">${u}</span><button class="step" data-act="step" data-f="${f}" data-d="1" aria-label="${lab} 늘리기">+</button></div></div>`;
+    return `<div class="v">${header('동작 설정')}
+ <label class="sm mut" for="f_name">동작명</label><input class="txt" id="f_name" type="text" value="${esc(e.name)}" style="font-weight:700;font-size:18px">
+ ${st('횟수', '반복할 횟수', 'reps', '회')}${st('횟수당 시간', '1회 동작에 쓰는 시간', 'rep', '초')}${st('횟수 간 간격', '다음 회까지 쉬는 시간', 'gap', '초')}
+ <div class="card" style="display:flex;flex-direction:column;gap:10px"><div><b>속도</b><div class="xs mut">횟수당 시간과 간격에 적용되는 배율</div></div><div class="seg" style="background:var(--bg)">${[[0.8, '느리게'], [1, '보통'], [1.2, '빠르게']].map(([v, l]) => `<button style="font-size:12px" class="${e.speed === v ? 'on' : ''}" data-act="speed" data-s="${v}">${l} ${v.toFixed(1)}×</button>`).join('')}</div></div>
+ <div class="row between" style="border:1px solid var(--line);border-radius:16px;padding:14px 16px"><span class="sm mut">이 동작 예상 시간</span><span class="num" id="est" style="font-size:26px;color:var(--ac)">${fmt(E.exDur(e))}</span></div>
+ <div class="grow"></div><div class="row"><button class="btn big" data-act="del" style="color:var(--red);font-size:16px;font-weight:500;background:var(--card)">삭제</button><button class="btn pri big" style="flex:1" data-act="go" data-v="home">저장</button></div></div>`;
+  },
+
+  add() {
+    return `<div class="v">${header('동작 추가')}
+ <div class="sm mut">자주 하는 동작</div><div style="display:flex;flex-direction:column;gap:8px">${POPULAR.map((p) => {
+      const has = cur().routine.some((e) => e.name === p);
+      return `<div class="item" style="padding-right:8px"><b style="flex:1">${esc(p)}</b>${has ? `<span class="row sm" style="color:var(--ac);padding:0 10px;gap:6px">${ICON.chk}추가됨</span>` : `<button class="btn pri" data-act="addp" data-n="${esc(p)}">+ 추가</button>`}</div>`;
+    }).join('')}</div>
+ <label class="sm mut" for="custom" style="margin-top:8px">직접 입력</label><div class="row"><input class="txt" id="custom" type="text" placeholder="동작명 입력 (예: 버피)" style="height:56px"><button class="btn" data-act="addc" style="min-height:56px;flex-shrink:0;font-weight:700">+ 추가</button></div>
+ <div class="xs mut" style="line-height:1.5">추가한 동작은 기본값(${NEW_EXERCISE.reps}회 · 회당 ${NEW_EXERCISE.rep}초 · 간격 ${NEW_EXERCISE.gap}초)으로 들어가며, 목록에서 눌러 바로 수정할 수 있습니다.</div>
+ <div class="grow"></div><button class="btn pri big" data-act="go" data-v="home">완료</button></div>`;
+  },
+
+  presets() {
+    const s = cur();
+    return `<div class="v">${header('설정 저장·불러오기')}
+ <div class="card" style="display:flex;flex-direction:column;gap:10px;border-radius:20px"><div><div class="sm" style="color:var(--ac);font-weight:700">현재 설정</div><div class="sm mut" style="line-height:1.5">동작 ${s.routine.length}개 · ${modeLabel(s.mode)} 진행 · 음성 ${s.voice ? '켜짐' : '꺼짐'} · 휴식 ${s.rest}초</div></div>
+ <label class="sm mut" for="pname">저장할 이름</label><input class="txt" id="pname" type="text" value="${esc(ui.pname)}" placeholder="${esc(s.name)}" style="background:var(--bg)"><button class="btn pri" data-act="psave" style="min-height:52px;font-size:16px">현재 설정 저장</button></div>
+ ${ui.msg ? `<div class="msg" role="status">${esc(ui.msg)}</div>` : ''}
+ <div class="sm mut">저장된 설정</div><div style="display:flex;flex-direction:column;gap:8px">${data.presets.map((p, i) => `<div class="item" style="padding-right:8px;${p.name === s.name ? 'border:1px solid var(--ac)' : ''}"><span style="flex:1;min-width:0;display:flex;flex-direction:column;gap:2px"><b>${esc(p.name)}</b><span class="xs mut">동작 ${p.routine.length}개 · ${fmt(E.totalDur(p.routine, p.rest))} · ${modeLabel(p.mode)}</span></span><button class="btn" data-act="pload" data-i="${i}">불러오기</button><button class="btn ghost" data-act="pdel" data-i="${i}" style="color:var(--red)">삭제</button></div>`).join('') || '<div class="sm mut">저장된 설정이 없습니다.</div>'}</div>
+ <div class="grow"></div><div class="xs mut" style="text-align:center;line-height:1.5">파일 백업은 현재 설정과 저장된 설정 전체를 하나의 파일로 내보냅니다.<br>가져오면 지금 폰에 있는 설정을 파일 내용으로 바꿉니다.</div>
+ <div class="two"><button class="btn" data-act="export" style="min-height:52px">파일로 내보내기</button><button class="btn" data-act="import" style="min-height:52px">파일에서 가져오기</button></div></div>`;
+  },
+
+  run() {
+    const s = cur(), e = s.routine[run.i], n = s.routine[run.i + 1];
+    return `<div class="run">${sideHtml()}<div class="v stage">${topBar(`${run.i + 1} / ${s.routine.length}`)}${bars(run.i, run.i)}
+ <h1 style="text-align:center;font-size:36px;margin-top:4px">${esc(e.name)}</h1>
+ <div class="ring"><svg aria-hidden="true" viewBox="0 0 280 280"><circle cx="140" cy="140" r="126" fill="none" stroke="#1D222B" stroke-width="16"/><circle id="ring" cx="140" cy="140" r="126" fill="none" stroke="#C6F24E" stroke-width="16" stroke-linecap="round" stroke-dasharray="0 ${C}" stroke-opacity="0" transform="rotate(-90 140 140)"/></svg><div><span class="num" id="cnt" style="font-size:96px;line-height:1;letter-spacing:-3px">0</span><span class="mut" style="font-size:17px">/ ${e.reps} 회</span></div></div>
+ <div class="card row" style="align-self:center;padding:8px 16px"><span class="sm mut" id="phLbl">이번 회</span><span class="num" id="repLeft" style="font-size:20px"></span></div>
+ <div class="two"><div class="card"><div class="sm mut">이 동작</div><div class="num" style="font-size:24px"><span id="exT">0:00</span><span class="sm mut" style="font-weight:500"> / ${fmt(E.exDur(e))}</span></div></div><div class="card"><div class="sm mut">전체 누적</div><div class="num" style="font-size:24px"><span id="totT">0:00</span><span class="sm mut" style="font-weight:500"> / ${fmt(E.totalDur(s.routine, s.rest))}</span></div></div></div>
+ ${capHtml()}<div class="grow"></div>
+ <div class="sm mut" style="text-align:center">${n ? '다음 · ' + esc(n.name) + ' ' + n.reps + '회' : '마지막 동작'}</div>
+ <div class="row"><button class="btn big" data-act="pause" id="pauseBtn" style="background:var(--card);font-size:15px;width:118px"></button><button class="btn pri big" style="flex:1" data-act="skip">동작 완료</button></div></div></div>`;
+  },
+
+  rest() {
+    const s = cur(), e = s.routine[run.i], n = s.routine[run.i + 1], d = run.done[run.i], auto = run.phase === 'rest';
+    return `<div class="run">${sideHtml()}<div class="v stage">${topBar(`${run.i + 1} / ${s.routine.length} 완료`)}${bars(run.i + 1, -1)}
+ <div class="card row"><span style="width:32px;height:32px;border-radius:16px;background:var(--ac);color:var(--bg);display:flex;align-items:center;justify-content:center">${ICON.chk}</span><b style="flex:1">${esc(e.name)} 완료</b><span class="num sm mut">${d.reps}회 · ${fmt(d.time)}</span></div>
+ <div style="display:flex;flex-direction:column;align-items:center;gap:4px;margin-top:8px">${auto ? `<span class="mut">휴식</span><span class="num" id="restN" style="font-size:104px;line-height:1;letter-spacing:-3px"></span><span class="mut">초 후 자동으로 시작</span>` : `<span class="mut" style="margin:24px 0;text-align:center;line-height:1.6">수동 진행<br>준비되면 아래 버튼으로 시작하세요</span>`}</div>
+ <div style="border:1px solid var(--ac);border-radius:20px;padding:16px 18px;display:flex;flex-direction:column;gap:4px"><span class="sm" style="color:var(--ac);font-weight:700">다음 동작</span><h1>${esc(n.name)}</h1><span class="sm mut">${spec(n)} · ${fmt(E.exDur(n))}</span></div>
+ <div class="card row between"><span class="sm mut">전체 누적</span><span class="num" style="font-size:20px"><span id="totT">0:00</span><span class="sm mut" style="font-weight:500"> / ${fmt(E.totalDur(s.routine, s.rest))}</span></span></div>
+ ${capHtml()}<div class="grow"></div>
+ <div class="row" style="gap:8px">${auto ? `<button class="btn big" data-act="pause" id="pauseBtn" style="background:var(--card);font-size:15px;width:118px"></button><button class="btn big" data-act="plus" style="background:var(--card);font-size:15px;font-weight:500;padding:0 12px">+10초</button>` : ''}<button class="btn pri big" style="flex:1" data-act="now">${auto ? '바로 시작' : '다음 동작 시작'}</button></div></div></div>`;
+  },
+
+  done() {
+    const sm = ui.summary;
+    return `<div class="v"><div class="grow"></div><div style="display:flex;flex-direction:column;align-items:center;gap:8px"><span style="width:64px;height:64px;border-radius:32px;background:var(--ac);color:var(--bg);display:flex;align-items:center;justify-content:center"><svg aria-hidden="true" width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12l5 5 9-10"/></svg></span><h1>루틴 완료</h1></div>
+ <div class="two"><div class="card"><div class="sm mut">총 시간</div><div class="num" style="font-size:28px">${fmt(sm.time)}</div></div><div class="card"><div class="sm mut">완료 동작</div><div class="num" style="font-size:28px">${sm.done.filter(Boolean).length}<span class="sm mut" style="font-weight:500"> 개</span></div></div></div>
+ <div style="display:flex;flex-direction:column;gap:8px">${cur().routine.map((e, i) => sm.done[i] ? `<div class="item" style="min-height:52px"><b style="flex:1;font-size:15px">${esc(e.name)}</b><span class="num sm mut">${sm.done[i].reps} / ${e.reps}회 · ${fmt(sm.done[i].time)}</span></div>` : '').join('')}</div>
+ ${capHtml()}<div class="grow"></div><button class="btn pri big" data-act="go" data-v="home">홈으로</button></div>`;
+  },
+};
+
+function render() { $('app').innerHTML = V[ui.view](); live(); }
+
+// 매 틱마다 바뀌는 숫자만 갱신한다(버튼을 다시 그리면 누르는 도중 클릭이 사라질 수 있다).
+function live() {
+  if (!run) return;
+  const pb = $('pauseBtn'); if (pb) pb.innerHTML = run.paused ? ICON.play + ' 계속' : ICON.pause + ' 일시 중지';
+  const tt = $('totT'); if (tt) tt.textContent = fmt(run.totEl);
+  if (ui.view === 'run') {
+    const e = cur().routine[run.i];
+    $('cnt').textContent = run.rep; $('exT').textContent = fmt(run.exEl);
+    const frac = run.phase === 'rep' ? 1 - run.left / (e.rep / e.speed) : 0;
+    const dash = C * Math.min(1, (run.rep + Math.max(0, frac)) / e.reps);
+    $('ring').setAttribute('stroke-dasharray', dash.toFixed(1) + ' ' + C);
+    $('ring').setAttribute('stroke-opacity', dash < 2 ? 0 : 1);
+    $('phLbl').textContent = run.paused ? '일시 중지됨' : run.phase === 'gap' ? '간격' : run.phase === 'wait' ? '목표 완료' : '이번 회';
+    $('repLeft').textContent = run.phase === 'wait' ? '완료 버튼을 누르세요' : Math.max(0, Math.ceil(run.left)) + '초 남음';
+  } else if (ui.view === 'rest') {
+    const n = $('restN'); if (n) n.textContent = Math.max(0, Math.ceil(run.left));
+  }
+}
+
+/* ---------- 입력 ---------- */
+function newExercise(name) { cur().routine.push({ name: name.slice(0, 30), ...NEW_EXERCISE }); persist(); }
+
+function exportFile() {
+  const blob = new Blob([JSON.stringify({ app: 'home-training', exportedAt: new Date().toISOString(), ...data }, null, 2)], { type: 'application/json' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = `hometraining-settings-${new Date().toISOString().slice(0, 10)}.json`;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  ui.msg = '설정 파일을 내보냈습니다.'; render();
+}
+$('importFile').addEventListener('change', async (ev) => {
+  const f = ev.target.files[0]; ev.target.value = '';
+  if (!f) return;
+  try { data = migrate(JSON.parse(await f.text())); persist(); ui.msg = `설정을 가져왔습니다 (저장된 설정 ${data.presets.length}개).`; }
+  catch (e) { ui.msg = '가져오지 못했습니다: ' + (e instanceof SyntaxError ? '설정 파일이 아닙니다' : e.message); }
+  render();
+});
+
+const ACT = {
+  go(b) {
+    if (ui.view === 'edit') { const e = cur().routine[ui.edit]; if (e && !e.name.trim()) e.name = '이름 없는 동작'; persist(); }
+    ui.view = b.dataset.v; ui.msg = ''; if (ui.view === 'home') ui.summary = null; render();
+  },
+  mode(b) { cur().mode = b.dataset.m; persist(); render(); },
+  voice() { cur().voice = !cur().voice; if (!cur().voice) hush(); persist(); render(); },
+  rest(b) { cur().rest = clamp(cur().rest + +b.dataset.d, LIMITS.rest); persist(); render(); },
+  edit(b) { ui.edit = +b.dataset.i; ui.view = 'edit'; render(); },
+  step(b) { const e = cur().routine[ui.edit], f = b.dataset.f; e[f] = clamp(e[f] + +b.dataset.d, LIMITS[f]); persist(); render(); },
+  speed(b) { cur().routine[ui.edit].speed = +b.dataset.s; persist(); render(); },
+  del() { cur().routine.splice(ui.edit, 1); persist(); ui.view = 'home'; render(); },
+  addp(b) { newExercise(b.dataset.n); render(); },
+  addc() { const v = $('custom').value.trim(); if (v) { newExercise(v); ui.edit = cur().routine.length - 1; ui.view = 'edit'; render(); } },
+  psave() {
+    const name = ui.pname.trim() || cur().name;
+    cur().name = name.slice(0, 30);
+    const p = copySetting(cur()), k = data.presets.findIndex((x) => x.name === p.name);
+    if (k >= 0) data.presets[k] = p; else data.presets.push(p);
+    persist(); ui.pname = ''; ui.msg = `"${p.name}" 이름으로 저장했습니다.`; render();
+  },
+  pload(b) { data.current = copySetting(data.presets[+b.dataset.i]); persist(); ui.msg = `"${data.current.name}" 설정을 불러왔습니다.`; render(); },
+  pdel(b) { data.presets.splice(+b.dataset.i, 1); persist(); ui.msg = ''; render(); },
+  export: exportFile,
+  import() { $('importFile').click(); },
+  start: startRoutine,
+  quit: quitRoutine,
+  pause() { if (run) { say(E.togglePause(run) ? '일시 중지' : '다시 시작합니다'); live(); } },
+  skip() { if (run) handle(E.completeExercise(run, cur())); },
+  now() { if (run) handle(E.startNext(run, cur())); },
+  plus() { if (run) { E.addRest(run, 10); live(); } },
+};
+
+$('app').addEventListener('click', (ev) => {
+  const b = ev.target.closest('[data-act]');
+  if (b && !b.disabled && ACT[b.dataset.act]) ACT[b.dataset.act](b);
+});
+$('app').addEventListener('input', (ev) => {
+  const t = ev.target;
+  if (t.id === 'f_name') { cur().routine[ui.edit].name = t.value.slice(0, 30); persist(); }
+  else if (t.id === 'pname') ui.pname = t.value.slice(0, 30);
+  else if (t.dataset.f) {
+    const v = parseInt(t.value, 10);
+    if (!isNaN(v)) { cur().routine[ui.edit][t.dataset.f] = clamp(v, LIMITS[t.dataset.f]); persist(); $('est').textContent = fmt(E.exDur(cur().routine[ui.edit])); }
+  }
+});
+$('app').addEventListener('change', (ev) => { if (ev.target.dataset.f) render(); });
+
+/* ---------- 시작 ---------- */
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+console.info('홈트레이닝 비서 · 설정 형식 v' + SCHEMA);
+render();

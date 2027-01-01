@@ -1,0 +1,95 @@
+// 타이머 진행 로직. 화면·음성·저장과 무관한 순수 함수만 둔다 (tests/engine.test.js 로 검증).
+//
+// run.phase:
+//   rep      1회 동작 수행 중        gap       횟수 사이 간격
+//   wait     (수동) 목표 횟수 완료, 완료 버튼 대기
+//   rest     (자동) 동작 간 휴식 카운트다운
+//   restwait (수동) 다음 동작 시작 버튼 대기
+//   finished 루틴 종료
+
+export const SPEEDS = [0.8, 1, 1.2];
+
+// 한 동작의 예상 시간(초). 마지막 회 뒤에는 간격이 없다.
+export const exDur = (e) => (e.reps * e.rep + (e.reps - 1) * e.gap) / e.speed;
+
+export const totalDur = (routine, rest) =>
+  routine.reduce((a, e) => a + exDur(e), 0) + rest * Math.max(0, routine.length - 1);
+
+export function createRun() {
+  return { i: 0, rep: 0, phase: 'idle', left: 0, exEl: 0, totEl: 0, paused: false, done: [], lastSec: 0 };
+}
+
+export function startExercise(run, cfg, i) {
+  const e = cfg.routine[i];
+  Object.assign(run, { i, rep: 0, phase: 'rep', left: e.rep / e.speed, exEl: 0, paused: false });
+  return [{ type: 'exStart', i }];
+}
+
+// 현재 동작을 끝낸다. 자동 종료와 "동작 완료" 버튼(강제 넘김)이 함께 쓴다.
+export function completeExercise(run, cfg) {
+  if (!['rep', 'gap', 'wait'].includes(run.phase)) return [];
+  run.done[run.i] = { reps: run.rep, time: run.exEl };
+  run.paused = false;
+  if (run.i >= cfg.routine.length - 1) {
+    run.phase = 'finished';
+    return [{ type: 'finished' }];
+  }
+  const ev = [{ type: 'exDone', i: run.i }];
+  if (cfg.mode === 'auto') {
+    if (cfg.rest <= 0) return ev.concat(startExercise(run, cfg, run.i + 1));
+    run.phase = 'rest';
+    run.left = cfg.rest;
+    run.lastSec = Math.ceil(cfg.rest);
+  } else {
+    run.phase = 'restwait';
+  }
+  return ev;
+}
+
+// "바로 시작" / "다음 동작 시작"
+export function startNext(run, cfg) {
+  if (run.phase !== 'rest' && run.phase !== 'restwait') return [];
+  return startExercise(run, cfg, run.i + 1);
+}
+
+export function addRest(run, sec) {
+  if (run.phase === 'rest') run.left += sec;
+}
+
+// "일시 중지" / "계속". 바뀐 뒤의 paused 값을 돌려준다.
+export function togglePause(run) {
+  if (['rep', 'gap', 'rest'].includes(run.phase)) run.paused = !run.paused;
+  return run.paused;
+}
+
+// dt초만큼 진행하고, 그동안 일어난 일을 이벤트 배열로 돌려준다.
+// dt가 커도(화면이 잠깐 멈췄다 돌아온 경우) 단계를 건너뛰지 않고 순서대로 처리한다.
+export function tick(run, cfg, dt) {
+  const ev = [];
+  let guard = 0;
+  while (dt > 0 && !run.paused && guard++ < 100000) {
+    if (run.phase === 'rep' || run.phase === 'gap') {
+      const e = cfg.routine[run.i];
+      const step = Math.min(dt, run.left);
+      run.left -= step; run.exEl += step; run.totEl += step; dt -= step;
+      if (run.left > 1e-9) break;
+      if (run.phase === 'gap') { run.phase = 'rep'; run.left = e.rep / e.speed; continue; }
+      run.rep++;
+      if (run.rep >= e.reps) {
+        if (cfg.mode === 'auto') ev.push(...completeExercise(run, cfg));
+        else { run.phase = 'wait'; ev.push({ type: 'goal' }); }
+      } else {
+        ev.push({ type: 'rep', n: run.rep });
+        if (e.gap > 0) { run.phase = 'gap'; run.left = e.gap / e.speed; }
+        else run.left = e.rep / e.speed;
+      }
+    } else if (run.phase === 'rest') {
+      const step = Math.min(dt, run.left);
+      run.left -= step; run.totEl += step; dt -= step;
+      if (run.left <= 1e-9) { ev.push(...startExercise(run, cfg, run.i + 1)); continue; }
+      const s = Math.ceil(run.left);
+      if (s !== run.lastSec) { run.lastSec = s; if (s <= 3) ev.push({ type: 'restTick', sec: s }); }
+    } else break;
+  }
+  return ev;
+}
