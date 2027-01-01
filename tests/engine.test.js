@@ -96,7 +96,7 @@ test('휴식 마지막 3초는 카운트 이벤트를 낸다', () => {
 
 test('설정: 범위를 벗어난 값은 보정하고, 잘못된 파일은 거부한다', () => {
   const s = cleanSetting({ name: ' x ', mode: '?', rest: 9999, routine: [{ name: '', reps: 0, rep: 'a', gap: -5, speed: 3 }] });
-  assert.deepEqual(s, { name: 'x', mode: 'auto', voice: true, rest: 300, routine: [{ name: '이름 없는 동작', ready: 3, reps: 1, rep: 4, gap: 0, speed: 1 }] });
+  assert.deepEqual(s, { name: 'x', mode: 'auto', voice: true, sets: 1, rest: 300, routine: [{ name: '이름 없는 동작', ready: 3, reps: 1, rep: 4, gap: 0, speed: 1 }] });
   assert.throws(() => migrate({ schema: 1, current: { routine: 'no' } }));
   assert.throws(() => migrate({ schema: 99, current: defaults().current }));
   assert.deepEqual(migrate(JSON.parse(JSON.stringify(defaults()))), defaults());
@@ -121,4 +121,24 @@ test('준비 시간: 3-2-1을 센 뒤 1회가 시작되고, 전체 시간에만 
 test('설정: 준비 시간이 없던 예전 설정은 3초로 읽는다', () => {
   const s = migrate({ schema: 1, current: { routine: [{ name: 'A', reps: 7 }] } });
   assert.equal(s.current.routine[0].ready, 3); assert.equal(s.current.routine[0].reps, 7);
+});
+
+test('목표 세트: 루틴 전체를 반복하고 세트 사이에도 쉰다', () => {
+  const c = { ...cfg(), sets: 2 }; const r = begin(c);
+  assert.equal(E.totalDur(c.routine, 30, 2), 41 * 2 + 30 * 3);
+  E.tick(r, c, 16 + 30 + 25);
+  assert.equal(r.phase, 'rest'); assert.equal(r.set, 1); assert.deepEqual(E.nextOf(r, c), { i: 0, set: 2 });
+  E.tick(r, c, 30);
+  assert.equal(r.set, 2); assert.equal(r.i, 0); assert.equal(r.phase, 'rep'); assert.deepEqual(r.done, []);
+  assert.equal(E.tick(r, c, 1000).at(-1).type, 'finished');
+  assert.equal(r.sum[0].reps, 6); assert.equal(r.sum[1].reps, 4); assert.equal(r.sum[0].time, 32);
+  assert.ok(Math.abs(r.totEl - E.totalDur(c.routine, 30, 2)) < 1e-6);
+});
+
+test('목표 세트: 수동 진행에서도 다음 세트로 넘어가고, 동작이 하나여도 반복한다', () => {
+  const c = { ...cfg('manual'), sets: 2 }; c.routine.pop(); const r = begin(c);
+  E.tick(r, c, 100);
+  assert.deepEqual(E.completeExercise(r, c)[0].next, { i: 0, set: 2 });
+  E.startNext(r, c); E.tick(r, c, 100);
+  assert.deepEqual(types(E.completeExercise(r, c)), ['finished']);
 });

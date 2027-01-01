@@ -55,15 +55,17 @@ function handle(events) {
     else if (ev.type === 'rep') say(String(ev.n));
     else if (ev.type === 'goal') { render(); say('목표 횟수 완료. 동작 완료 버튼을 눌러 주세요'); }
     else if (ev.type === 'exDone') {
-      const e = r[ev.i], n = r[ev.i + 1];
-      ui.view = 'rest'; render();
-      say(cur().mode === 'auto' && cur().rest > 0 ? `${e.name} 완료. ${cur().rest}초 휴식 후 ${n.name} 시작합니다` : `${e.name} 완료. 다음은 ${n.name}입니다`);
+      const newSet = ev.next.set !== ev.set;
+      const done = newSet ? `${ev.set}세트 완료` : `${r[ev.i].name} 완료`, n = (newSet ? `${ev.next.set}세트 ` : '') + r[ev.next.i].name;
+      // 화면이 꺼졌다 돌아와 여러 단계가 한꺼번에 지나갔으면 이미 끝난 휴식 화면은 그리지 않는다
+      if (['rest', 'restwait'].includes(run.phase)) { ui.view = 'rest'; render(); }
+      say(cur().mode === 'auto' && cur().rest > 0 ? `${done}. ${cur().rest}초 휴식 후 ${n} 시작합니다` : `${done}. 다음은 ${n}입니다`);
     }
-    else if (ev.type === 'restTick') { if (!r[run.i + 1].ready) say(String(ev.sec)); } // 준비 카운트가 있으면 3-2-1을 두 번 세지 않는다
+    else if (ev.type === 'restTick') { if (!r[ev.next.i].ready) say(String(ev.sec)); } // 준비 카운트가 있으면 3-2-1을 두 번 세지 않는다
     else if (ev.type === 'finished') {
-      ui.summary = { time: run.totEl, done: run.done.slice() };
+      ui.summary = { time: run.totEl, done: run.sum.slice() };
       run = null; keepAwake(false); ui.view = 'done'; render();
-      say('오늘의 루틴을 모두 완료했습니다. 수고하셨습니다');
+      say(`${cur().sets > 1 ? `목표 ${cur().sets}세트를` : '오늘의 루틴을'} 모두 완료했습니다. 수고하셨습니다`);
     }
   }
 }
@@ -86,7 +88,7 @@ setInterval(() => {
 const header = (title) => `<div class="row" style="margin-left:-10px;gap:2px"><button class="ic" data-act="go" data-v="home" aria-label="뒤로">${ICON.back}</button><h2>${title}</h2></div>`;
 const capHtml = () => `<div class="cap"><span style="color:${cur().voice ? 'var(--ac)' : 'var(--mut)'};display:flex">${ICON.spk}</span><span id="cap" class="${cur().voice ? '' : 'mut'}">${esc(ui.cap)}</span></div>`;
 const bars = (doneTo, c) => `<div class="bars">${cur().routine.map((_, i) => `<i class="${i < doneTo ? 'd' : i === c ? 'c' : ''}"></i>`).join('')}</div>`;
-const topBar = (label) => `<div class="row between"><div class="row"><span class="num" style="color:var(--ac);font-size:15px">${label}</span><span class="chip">${modeLabel(cur().mode)}</span></div>
+const topBar = (label) => `<div class="row between"><div class="row"><span class="num" style="color:var(--ac);font-size:15px">${label}</span>${cur().sets > 1 ? `<span class="chip set">${run.set} / ${cur().sets} 세트</span>` : ''}<span class="chip">${modeLabel(cur().mode)}</span></div>
   <div class="row" style="gap:0;margin-right:-10px"><button class="ic" data-act="voice" aria-label="음성 가이드 ${cur().voice ? '끄기' : '켜기'}" style="color:${cur().voice ? 'var(--ac)' : 'var(--mut)'}">${ICON.spk}</button><button class="ic" data-act="quit" aria-label="루틴 종료">${ICON.x}</button></div></div>`;
 function sideHtml() {
   return `<aside class="side"><div class="row between" style="min-height:44px"><b style="font-size:18px">오늘의 루틴</b><span class="chip">${modeLabel(cur().mode)}</span></div>` +
@@ -99,10 +101,11 @@ function sideHtml() {
 const V = {
   home() {
     const s = cur(), n = s.routine.length;
-    return `<div class="v">
+    const step = (lab, act, v, u, d, what) => `<div><div class="sm mut">${lab}</div><div class="row stp"><button class="ic" data-act="${act}" data-d="${-d}" aria-label="${what} 줄이기">−</button><span class="num">${v}<span class="sm mut">${u}</span></span><button class="ic" data-act="${act}" data-d="${d}" aria-label="${what} 늘리기">+</button></div></div>`;
+    return `<div class="v home">
  <div class="row between" style="align-items:flex-end"><div><div class="sm mut">${esc(s.name)}</div><h1>오늘의 루틴</h1></div><button class="btn" data-act="go" data-v="presets">설정 저장</button></div>
- <div class="card row between"><div><div class="sm mut">동작</div><div class="num" style="font-size:24px">${n}<span class="sm mut" style="font-weight:500"> 개</span></div></div><div><div class="sm mut">예상 시간</div><div class="num" style="font-size:24px">${fmt(E.totalDur(s.routine, s.rest))}</div></div>
-  <div><div class="sm mut">동작 간 휴식</div><div class="row" style="gap:4px"><button class="ic" data-act="rest" data-d="-5" aria-label="휴식 5초 줄이기" style="width:32px;font-size:20px">−</button><span class="num" style="font-size:20px">${s.rest}<span class="xs mut" style="font-weight:500">초</span></span><button class="ic" data-act="rest" data-d="5" aria-label="휴식 5초 늘리기" style="width:32px;font-size:20px">+</button></div></div></div>
+ <div class="card sum"><div><div class="sm mut">설정 동작</div><div class="num">${n}<span class="sm mut"> 개</span></div></div><div><div class="sm mut">예상 시간</div><div class="num">${fmt(E.totalDur(s.routine, s.rest, s.sets))}</div></div>
+  ${step('목표 세트', 'sets', s.sets, ' 회', 1, '목표 세트')}${step('동작 간 휴식', 'rest', s.rest, ' 초', 5, '휴식')}</div>
  <div class="seg"><button class="${s.mode === 'auto' ? 'on' : ''}" data-act="mode" data-m="auto">자동 진행</button><button class="${s.mode === 'manual' ? 'on' : ''}" data-act="mode" data-m="manual">수동 진행</button></div>
  <div style="display:flex;flex-direction:column;gap:8px">${s.routine.map((e, i) => `<button class="item" data-act="edit" data-i="${i}"><span class="num idx">${String(i + 1).padStart(2, '0')}</span><span style="flex:1;display:flex;flex-direction:column;gap:2px"><b>${esc(e.name)}</b><span class="xs mut">${spec(e)}</span></span><span class="num sm mut">${fmt(E.exDur(e))}</span>${ICON.chev}</button>`).join('')}
  <button class="dash" data-act="go" data-v="add">+ 동작 추가</button></div>
@@ -136,33 +139,33 @@ const V = {
   presets() {
     const s = cur();
     return `<div class="v">${header('설정 저장·불러오기')}
- <div class="card" style="display:flex;flex-direction:column;gap:10px;border-radius:20px"><div><div class="sm" style="color:var(--ac);font-weight:700">현재 설정</div><div class="sm mut" style="line-height:1.5">동작 ${s.routine.length}개 · ${modeLabel(s.mode)} 진행 · 음성 ${s.voice ? '켜짐' : '꺼짐'} · 휴식 ${s.rest}초</div></div>
+ <div class="card" style="display:flex;flex-direction:column;gap:10px;border-radius:20px"><div><div class="sm" style="color:var(--ac);font-weight:700">현재 설정</div><div class="sm mut" style="line-height:1.5">동작 ${s.routine.length}개 · ${s.sets}세트 · ${modeLabel(s.mode)} 진행 · 음성 ${s.voice ? '켜짐' : '꺼짐'} · 휴식 ${s.rest}초</div></div>
  <label class="sm mut" for="pname">저장할 이름</label><input class="txt" id="pname" type="text" value="${esc(ui.pname)}" placeholder="${esc(s.name)}" style="background:var(--bg)"><button class="btn pri" data-act="psave" style="min-height:52px;font-size:16px">현재 설정 저장</button></div>
  ${ui.msg ? `<div class="msg" role="status">${esc(ui.msg)}</div>` : ''}
- <div class="sm mut">저장된 설정</div><div style="display:flex;flex-direction:column;gap:8px">${data.presets.map((p, i) => `<div class="item" style="padding-right:8px;${p.name === s.name ? 'border:1px solid var(--ac)' : ''}"><span style="flex:1;min-width:0;display:flex;flex-direction:column;gap:2px"><b>${esc(p.name)}</b><span class="xs mut">동작 ${p.routine.length}개 · ${fmt(E.totalDur(p.routine, p.rest))} · ${modeLabel(p.mode)}</span></span><button class="btn" data-act="pload" data-i="${i}">불러오기</button><button class="btn ghost" data-act="pdel" data-i="${i}" style="color:var(--red)">삭제</button></div>`).join('') || '<div class="sm mut">저장된 설정이 없습니다.</div>'}</div>
+ <div class="sm mut">저장된 설정</div><div style="display:flex;flex-direction:column;gap:8px">${data.presets.map((p, i) => `<div class="item" style="padding-right:8px;${p.name === s.name ? 'border:1px solid var(--ac)' : ''}"><span style="flex:1;min-width:0;display:flex;flex-direction:column;gap:2px"><b>${esc(p.name)}</b><span class="xs mut">동작 ${p.routine.length}개 · ${p.sets}세트 · ${fmt(E.totalDur(p.routine, p.rest, p.sets))} · ${modeLabel(p.mode)}</span></span><button class="btn" data-act="pload" data-i="${i}">불러오기</button><button class="btn ghost" data-act="pdel" data-i="${i}" style="color:var(--red)">삭제</button></div>`).join('') || '<div class="sm mut">저장된 설정이 없습니다.</div>'}</div>
  <div class="grow"></div><div class="xs mut" style="text-align:center;line-height:1.5">파일 백업은 현재 설정과 저장된 설정 전체를 하나의 파일로 내보냅니다.<br>가져오면 지금 폰에 있는 설정을 파일 내용으로 바꿉니다.</div>
  <div class="two"><button class="btn" data-act="export" style="min-height:52px">파일로 내보내기</button><button class="btn" data-act="import" style="min-height:52px">파일에서 가져오기</button></div></div>`;
   },
 
   run() {
-    const s = cur(), e = s.routine[run.i], n = s.routine[run.i + 1];
+    const s = cur(), e = s.routine[run.i], nx = E.nextOf(run, s), n = nx && s.routine[nx.i];
     return `<div class="run">${sideHtml()}<div class="v stage now">${topBar(`${run.i + 1} / ${s.routine.length}`)}${bars(run.i, run.i)}
  <h1 class="exname">${esc(e.name)}</h1>
  <div class="ringbox"><div class="ring"><svg aria-hidden="true" viewBox="0 0 280 280"><circle cx="140" cy="140" r="126" fill="none" stroke="#1D222B" stroke-width="16"/><circle id="ring" cx="140" cy="140" r="126" fill="none" stroke="#C6F24E" stroke-width="16" stroke-linecap="round" stroke-dasharray="0 ${C}" stroke-opacity="0" transform="rotate(-90 140 140)"/></svg><div><span class="num" id="cnt" >1</span><span class="mut of" id="of">/ ${e.reps} 회</span></div></div></div>
  <div class="card row" style="align-self:center;padding:8px 16px"><span class="sm mut" id="phLbl">이번 회</span><span class="num" id="repLeft" style="font-size:20px"></span></div>
- <div class="two"><div class="card"><div class="sm mut">이 동작</div><div class="num" style="font-size:24px"><span id="exT">0:00</span><span class="sm mut" style="font-weight:500"> / ${fmt(E.exDur(e))}</span></div></div><div class="card"><div class="sm mut">전체 누적</div><div class="num" style="font-size:24px"><span id="totT">0:00</span><span class="sm mut" style="font-weight:500"> / ${fmt(E.totalDur(s.routine, s.rest))}</span></div></div></div>
+ <div class="two"><div class="card"><div class="sm mut">이 동작</div><div class="num" style="font-size:24px"><span id="exT">0:00</span><span class="sm mut" style="font-weight:500"> / ${fmt(E.exDur(e))}</span></div></div><div class="card"><div class="sm mut">전체 누적</div><div class="num" style="font-size:24px"><span id="totT">0:00</span><span class="sm mut" style="font-weight:500"> / ${fmt(E.totalDur(s.routine, s.rest, s.sets))}</span></div></div></div>
  ${capHtml()}
- <div class="sm mut" style="text-align:center">${n ? '다음 · ' + esc(n.name) + ' ' + n.reps + '회' : '마지막 동작'}</div>
+ <div class="sm mut" style="text-align:center">${n ? '다음 · ' + (nx.set !== run.set ? nx.set + '세트 ' : '') + esc(n.name) + ' ' + n.reps + '회' : '마지막 동작'}</div>
  <div class="row"><button class="btn big" data-act="pause" id="pauseBtn" style="background:var(--card);font-size:15px;width:118px"></button><button class="btn pri big" style="flex:1" id="skipBtn" data-act="skip">동작 완료</button></div></div></div>`;
   },
 
   rest() {
-    const s = cur(), e = s.routine[run.i], n = s.routine[run.i + 1], d = run.done[run.i], auto = run.phase === 'rest';
+    const s = cur(), e = s.routine[run.i], nx = E.nextOf(run, s), n = s.routine[nx.i], newSet = nx.set !== run.set, d = run.done[run.i], auto = run.phase === 'rest';
     return `<div class="run">${sideHtml()}<div class="v stage pause">${topBar(`${run.i + 1} / ${s.routine.length} 완료`)}${bars(run.i + 1, -1)}
- <div class="card row"><span style="width:32px;height:32px;border-radius:16px;background:var(--ac);color:var(--bg);display:flex;align-items:center;justify-content:center">${ICON.chk}</span><b style="flex:1">${esc(e.name)} 완료</b><span class="num sm mut">${d.reps}회 · ${fmt(d.time)}</span></div>
+ <div class="card row"><span style="width:32px;height:32px;border-radius:16px;background:var(--ac);color:var(--bg);display:flex;align-items:center;justify-content:center">${ICON.chk}</span><b style="flex:1">${newSet ? `${run.set}세트 완료` : `${esc(e.name)} 완료`}</b><span class="num sm mut">${newSet ? `동작 ${s.routine.length}개 · ${fmt(run.done.reduce((t, x) => t + x.time, 0))}` : `${d.reps}회 · ${fmt(d.time)}`}</span></div>
  <div class="count">${auto ? `<span class="mut">휴식</span><span class="num" id="restN" style="font-size:104px;line-height:1;letter-spacing:-3px"></span><span class="mut">초 후 자동으로 시작</span>` : `<span class="mut" style="margin:24px 0;text-align:center;line-height:1.6">수동 진행<br>준비되면 아래 버튼으로 시작하세요</span>`}</div>
- <div style="border:1px solid var(--ac);border-radius:20px;padding:16px 18px;display:flex;flex-direction:column;gap:4px"><span class="sm" style="color:var(--ac);font-weight:700">다음 동작</span><h1>${esc(n.name)}</h1><span class="sm mut">${spec(n)} · ${fmt(E.exDur(n))}</span></div>
- <div class="card row between"><span class="sm mut">전체 누적</span><span class="num" style="font-size:20px"><span id="totT">0:00</span><span class="sm mut" style="font-weight:500"> / ${fmt(E.totalDur(s.routine, s.rest))}</span></span></div>
+ <div style="border:1px solid var(--ac);border-radius:20px;padding:16px 18px;display:flex;flex-direction:column;gap:4px"><span class="sm" style="color:var(--ac);font-weight:700">${newSet ? `${nx.set}세트 시작 · ` : ''}다음 동작</span><h1>${esc(n.name)}</h1><span class="sm mut">${spec(n)} · ${fmt(E.exDur(n))}</span></div>
+ <div class="card row between"><span class="sm mut">전체 누적</span><span class="num" style="font-size:20px"><span id="totT">0:00</span><span class="sm mut" style="font-weight:500"> / ${fmt(E.totalDur(s.routine, s.rest, s.sets))}</span></span></div>
  ${capHtml()}<div class="grow"></div>
  <div class="row" style="gap:8px">${auto ? `<button class="btn big" data-act="pause" id="pauseBtn" style="background:var(--card);font-size:15px;width:118px"></button><button class="btn big" data-act="plus" style="background:var(--card);font-size:15px;font-weight:500;padding:0 12px">+10초</button>` : ''}<button class="btn pri big" style="flex:1" data-act="now">${auto ? '바로 시작' : '다음 동작 시작'}</button></div></div></div>`;
   },
@@ -170,8 +173,8 @@ const V = {
   done() {
     const sm = ui.summary;
     return `<div class="v"><div class="grow"></div><div style="display:flex;flex-direction:column;align-items:center;gap:8px"><span style="width:64px;height:64px;border-radius:32px;background:var(--ac);color:var(--bg);display:flex;align-items:center;justify-content:center"><svg aria-hidden="true" width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12l5 5 9-10"/></svg></span><h1>루틴 완료</h1></div>
- <div class="two"><div class="card"><div class="sm mut">총 시간</div><div class="num" style="font-size:28px">${fmt(sm.time)}</div></div><div class="card"><div class="sm mut">완료 동작</div><div class="num" style="font-size:28px">${sm.done.filter(Boolean).length}<span class="sm mut" style="font-weight:500"> 개</span></div></div></div>
- <div style="display:flex;flex-direction:column;gap:8px">${cur().routine.map((e, i) => sm.done[i] ? `<div class="item" style="min-height:52px"><b style="flex:1;font-size:15px">${esc(e.name)}</b><span class="num sm mut">${sm.done[i].reps} / ${e.reps}회 · ${fmt(sm.done[i].time)}</span></div>` : '').join('')}</div>
+ <div class="two"><div class="card"><div class="sm mut">총 시간</div><div class="num" style="font-size:28px">${fmt(sm.time)}</div></div><div class="card"><div class="sm mut">${cur().sets > 1 ? '완료 세트' : '완료 동작'}</div><div class="num" style="font-size:28px">${cur().sets > 1 ? cur().sets : sm.done.filter(Boolean).length}<span class="sm mut" style="font-weight:500">${cur().sets > 1 ? ' 세트' : ' 개'}</span></div></div></div>
+ <div style="display:flex;flex-direction:column;gap:8px">${cur().routine.map((e, i) => sm.done[i] ? `<div class="item" style="min-height:52px"><b style="flex:1;font-size:15px">${esc(e.name)}</b><span class="num sm mut">${sm.done[i].reps} / ${e.reps * cur().sets}회 · ${fmt(sm.done[i].time)}</span></div>` : '').join('')}</div>
  ${capHtml()}<div class="grow"></div><button class="btn pri big" data-act="go" data-v="home">홈으로</button></div>`;
   },
 };
@@ -244,6 +247,7 @@ const ACT = {
   },
   mode(b) { cur().mode = b.dataset.m; persist(); render(); },
   voice() { cur().voice = !cur().voice; if (!cur().voice) hush(); persist(); render(); },
+  sets(b) { cur().sets = clamp(cur().sets + +b.dataset.d, LIMITS.sets); persist(); render(); },
   rest(b) { cur().rest = clamp(cur().rest + +b.dataset.d, LIMITS.rest); persist(); render(); },
   edit(b) { ui.edit = +b.dataset.i; ui.view = 'edit'; render(); },
   step(b) { const e = cur().routine[ui.edit], f = b.dataset.f; e[f] = clamp(e[f] + +b.dataset.d, LIMITS[f]); persist(); render(); },

@@ -15,4 +15,4 @@ export const DEFAULT_ROUTINE = [
 ];
 
 // 입력 허용 범위 [최소, 최대]
-export const LIMITS = { ready: [0, 60], reps: [1, 200], rep: [1, 600], gap: [0, 600], rest: [0, 300] };
+export const LIMITS = { ready: [0, 60], reps: [1, 200], rep: [1, 600], gap: [0, 600], rest: [0, 300], sets: [1, 20] };
