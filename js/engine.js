@@ -7,6 +7,9 @@
 //   restwait (수동) 다음 동작 시작 버튼 대기
 //   finished 루틴 종료
 
+// run.rep 은 지금 하고 있는(간격 중에는 방금 마친) 회차다. 동작을 시작하면 바로 1이고,
+// 2회부터는 그 회가 시작되는 순간에 올라간다.
+
 export const SPEEDS = [0.8, 1, 1.2];
 
 // 한 동작의 예상 시간(초). 마지막 회 뒤에는 간격이 없다.
@@ -21,7 +24,7 @@ export function createRun() {
 
 export function startExercise(run, cfg, i) {
   const e = cfg.routine[i];
-  Object.assign(run, { i, rep: 0, phase: 'rep', left: e.rep / e.speed, exEl: 0, paused: false });
+  Object.assign(run, { i, rep: 1, phase: 'rep', left: e.rep / e.speed, exEl: 0, paused: false });
   return [{ type: 'exStart', i }];
 }
 
@@ -73,15 +76,14 @@ export function tick(run, cfg, dt) {
       const step = Math.min(dt, run.left);
       run.left -= step; run.exEl += step; run.totEl += step; dt -= step;
       if (run.left > 1e-9) break;
-      if (run.phase === 'gap') { run.phase = 'rep'; run.left = e.rep / e.speed; continue; }
-      run.rep++;
-      if (run.rep >= e.reps) {
+      if (run.phase === 'rep' && run.rep >= e.reps) {
         if (cfg.mode === 'auto') ev.push(...completeExercise(run, cfg));
         else { run.phase = 'wait'; ev.push({ type: 'goal' }); }
+      } else if (run.phase === 'rep' && e.gap > 0) {
+        run.phase = 'gap'; run.left = e.gap / e.speed;
       } else {
-        ev.push({ type: 'rep', n: run.rep });
-        if (e.gap > 0) { run.phase = 'gap'; run.left = e.gap / e.speed; }
-        else run.left = e.rep / e.speed;
+        run.phase = 'rep'; run.left = e.rep / e.speed;
+        ev.push({ type: 'rep', n: ++run.rep });
       }
     } else if (run.phase === 'rest') {
       const step = Math.min(dt, run.left);

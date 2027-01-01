@@ -49,7 +49,7 @@ document.addEventListener('visibilitychange', () => { if (run && document.visibi
 function handle(events) {
   for (const ev of events) {
     const r = cur().routine;
-    if (ev.type === 'exStart') { ui.view = 'run'; render(); say(`${r[ev.i].name} ${r[ev.i].reps}회, 시작합니다`); }
+    if (ev.type === 'exStart') { ui.view = 'run'; render(); say(`${r[ev.i].name} ${r[ev.i].reps}회, 시작합니다. 1`); }
     else if (ev.type === 'rep') say(String(ev.n));
     else if (ev.type === 'goal') { render(); say('목표 횟수 완료. 동작 완료 버튼을 눌러 주세요'); }
     else if (ev.type === 'exDone') {
@@ -144,21 +144,21 @@ const V = {
 
   run() {
     const s = cur(), e = s.routine[run.i], n = s.routine[run.i + 1];
-    return `<div class="run">${sideHtml()}<div class="v stage">${topBar(`${run.i + 1} / ${s.routine.length}`)}${bars(run.i, run.i)}
- <h1 style="text-align:center;font-size:36px;margin-top:4px">${esc(e.name)}</h1>
- <div class="ring"><svg aria-hidden="true" viewBox="0 0 280 280"><circle cx="140" cy="140" r="126" fill="none" stroke="#1D222B" stroke-width="16"/><circle id="ring" cx="140" cy="140" r="126" fill="none" stroke="#C6F24E" stroke-width="16" stroke-linecap="round" stroke-dasharray="0 ${C}" stroke-opacity="0" transform="rotate(-90 140 140)"/></svg><div><span class="num" id="cnt" style="font-size:96px;line-height:1;letter-spacing:-3px">0</span><span class="mut" style="font-size:17px">/ ${e.reps} 회</span></div></div>
+    return `<div class="run">${sideHtml()}<div class="v stage now">${topBar(`${run.i + 1} / ${s.routine.length}`)}${bars(run.i, run.i)}
+ <h1 class="exname">${esc(e.name)}</h1>
+ <div class="ringbox"><div class="ring"><svg aria-hidden="true" viewBox="0 0 280 280"><circle cx="140" cy="140" r="126" fill="none" stroke="#1D222B" stroke-width="16"/><circle id="ring" cx="140" cy="140" r="126" fill="none" stroke="#C6F24E" stroke-width="16" stroke-linecap="round" stroke-dasharray="0 ${C}" stroke-opacity="0" transform="rotate(-90 140 140)"/></svg><div><span class="num" id="cnt" >1</span><span class="mut of">/ ${e.reps} 회</span></div></div></div>
  <div class="card row" style="align-self:center;padding:8px 16px"><span class="sm mut" id="phLbl">이번 회</span><span class="num" id="repLeft" style="font-size:20px"></span></div>
  <div class="two"><div class="card"><div class="sm mut">이 동작</div><div class="num" style="font-size:24px"><span id="exT">0:00</span><span class="sm mut" style="font-weight:500"> / ${fmt(E.exDur(e))}</span></div></div><div class="card"><div class="sm mut">전체 누적</div><div class="num" style="font-size:24px"><span id="totT">0:00</span><span class="sm mut" style="font-weight:500"> / ${fmt(E.totalDur(s.routine, s.rest))}</span></div></div></div>
- ${capHtml()}<div class="grow"></div>
+ ${capHtml()}
  <div class="sm mut" style="text-align:center">${n ? '다음 · ' + esc(n.name) + ' ' + n.reps + '회' : '마지막 동작'}</div>
  <div class="row"><button class="btn big" data-act="pause" id="pauseBtn" style="background:var(--card);font-size:15px;width:118px"></button><button class="btn pri big" style="flex:1" data-act="skip">동작 완료</button></div></div></div>`;
   },
 
   rest() {
     const s = cur(), e = s.routine[run.i], n = s.routine[run.i + 1], d = run.done[run.i], auto = run.phase === 'rest';
-    return `<div class="run">${sideHtml()}<div class="v stage">${topBar(`${run.i + 1} / ${s.routine.length} 완료`)}${bars(run.i + 1, -1)}
+    return `<div class="run">${sideHtml()}<div class="v stage pause">${topBar(`${run.i + 1} / ${s.routine.length} 완료`)}${bars(run.i + 1, -1)}
  <div class="card row"><span style="width:32px;height:32px;border-radius:16px;background:var(--ac);color:var(--bg);display:flex;align-items:center;justify-content:center">${ICON.chk}</span><b style="flex:1">${esc(e.name)} 완료</b><span class="num sm mut">${d.reps}회 · ${fmt(d.time)}</span></div>
- <div style="display:flex;flex-direction:column;align-items:center;gap:4px;margin-top:8px">${auto ? `<span class="mut">휴식</span><span class="num" id="restN" style="font-size:104px;line-height:1;letter-spacing:-3px"></span><span class="mut">초 후 자동으로 시작</span>` : `<span class="mut" style="margin:24px 0;text-align:center;line-height:1.6">수동 진행<br>준비되면 아래 버튼으로 시작하세요</span>`}</div>
+ <div class="count">${auto ? `<span class="mut">휴식</span><span class="num" id="restN" style="font-size:104px;line-height:1;letter-spacing:-3px"></span><span class="mut">초 후 자동으로 시작</span>` : `<span class="mut" style="margin:24px 0;text-align:center;line-height:1.6">수동 진행<br>준비되면 아래 버튼으로 시작하세요</span>`}</div>
  <div style="border:1px solid var(--ac);border-radius:20px;padding:16px 18px;display:flex;flex-direction:column;gap:4px"><span class="sm" style="color:var(--ac);font-weight:700">다음 동작</span><h1>${esc(n.name)}</h1><span class="sm mut">${spec(n)} · ${fmt(E.exDur(n))}</span></div>
  <div class="card row between"><span class="sm mut">전체 누적</span><span class="num" style="font-size:20px"><span id="totT">0:00</span><span class="sm mut" style="font-weight:500"> / ${fmt(E.totalDur(s.routine, s.rest))}</span></span></div>
  ${capHtml()}<div class="grow"></div>
@@ -184,8 +184,9 @@ function live() {
   if (ui.view === 'run') {
     const e = cur().routine[run.i];
     $('cnt').textContent = run.rep; $('exT').textContent = fmt(run.exEl);
-    const frac = run.phase === 'rep' ? 1 - run.left / (e.rep / e.speed) : 0;
-    const dash = C * Math.min(1, (run.rep + Math.max(0, frac)) / e.reps);
+    // rep 단계에서는 run.rep 회가 아직 진행 중이므로 원은 그 앞 회까지만 채우고 진행분을 더한다.
+    const frac = run.phase === 'rep' ? -run.left / (e.rep / e.speed) : 0;
+    const dash = C * Math.min(1, (run.rep + frac) / e.reps);
     $('ring').setAttribute('stroke-dasharray', dash.toFixed(1) + ' ' + C);
     $('ring').setAttribute('stroke-opacity', dash < 2 ? 0 : 1);
     $('phLbl').textContent = run.paused ? '일시 중지됨' : run.phase === 'gap' ? '간격' : run.phase === 'wait' ? '목표 완료' : '이번 회';
@@ -194,6 +195,17 @@ function live() {
     const n = $('restN'); if (n) n.textContent = Math.max(0, Math.ceil(run.left));
   }
 }
+
+/* ---------- 화면 크기 맞춤 ---------- */
+// 글자·버튼을 화면 크기에 비례해 키우거나 줄인다(css의 --k). 기준은 아래 세 배치의 설계 크기다.
+// 접기/펼치기, 회전, 분할 화면은 모두 resize로 들어오고, 진행 상태는 건드리지 않는다.
+function fitScreen() {
+  const w = innerWidth, h = innerHeight;
+  const [bw, bh] = h < 500 && w > h ? [760, 360] : w >= 600 ? [720, 785] : [380, 785];
+  document.documentElement.style.setProperty('--k', clamp(Math.min(w / bw, h / bh), [0.8, 1.6]).toFixed(3));
+}
+addEventListener('resize', fitScreen);
+fitScreen();
 
 /* ---------- 입력 ---------- */
 function newExercise(name) { cur().routine.push({ name: name.slice(0, 30), ...NEW_EXERCISE }); persist(); }
