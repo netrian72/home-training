@@ -10,7 +10,11 @@ export const BELLS = {
 };
 // 종소리처럼 들리게 하는 배음 [배율, 세기, 울림 비율]
 const PARTIALS = [[1, 1, 1], [2.01, 0.45, 0.6], [2.98, 0.25, 0.4], [5.1, 0.12, 0.2]];
-const VOLUME = 0.45;
+const MAX_GAIN = 0.64; // 크기 100%일 때. 더 키우면 소리가 깨진다.
+
+// 목소리·벨 크기(0~1). 화면의 크기 조절에서 바꾼다.
+const volume = { voice: 1, bell: 0.7 };
+export function setVolume(v) { volume.voice = v.voice / 100; volume.bell = v.bell / 100; }
 
 let ctx = null;
 // 브라우저는 버튼을 누른 뒤에만 소리를 허용하므로 루틴 시작 버튼에서 부른다.
@@ -22,12 +26,13 @@ export function unlockSound() {
 }
 
 export function strike(ac, name, t0 = ac.currentTime) {
+  if (volume.bell <= 0) return;
   const b = BELLS[name];
   for (const at of b.at) for (const [mul, vol, len] of PARTIALS) {
     const o = ac.createOscillator(), g = ac.createGain(), t = t0 + at, stop = t + b.ring * len;
     o.frequency.value = b.hz * mul;
     g.gain.setValueAtTime(0.0001, t);
-    g.gain.exponentialRampToValueAtTime(VOLUME * vol, t + 0.005);
+    g.gain.exponentialRampToValueAtTime(MAX_GAIN * volume.bell * vol, t + 0.005);
     g.gain.exponentialRampToValueAtTime(0.0001, stop);
     o.connect(g).connect(ac.destination);
     o.start(t); o.stop(stop);
@@ -52,6 +57,7 @@ function speak(text) {
       const u = current = new SpeechSynthesisUtterance(text);
       u.lang = 'ko-KR';
       u.rate = 1.05;
+      u.volume = volume.voice;
       u.onend = u.onerror = () => resolve();
       speechSynthesis.speak(u);
       setTimeout(resolve, 1500 + text.length * 250);

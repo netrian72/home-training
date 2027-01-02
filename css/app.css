@@ -43,8 +43,15 @@ h2{margin:0;font-size:20px}
 .sum{display:grid;grid-template-columns:1fr 1fr;gap:6px 16px;padding-bottom:6px}
 .sum .num{font-size:24px;line-height:1.3}.sum .num .mut{font-weight:500}
 .stp{gap:2px;margin-left:-14px}.stp .ic{font-size:22px}.stp .num{min-width:58px;text-align:center;white-space:nowrap}
+/* 소리: 왼쪽 절반은 켜기/끄기, 오른쪽 절반은 목소리·벨 크기 */
+.snd{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.snd>div{background:var(--card);border-radius:16px;padding:0 12px}
+.guide{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:15px;line-height:1.35}
+.vols .row{gap:0}.vols .mut{flex:1;white-space:nowrap}.vols .ic{width:38px;height:40px;font-size:20px}.vols .ic:last-child{margin-right:-8px}
+.vols .num{width:32px;text-align:center;font-size:16px}.vols .ic:disabled{opacity:.3}
 .chip.set{background:var(--card2);color:var(--tx)}
 .home{gap:9px;padding-block:16px}
+.home .item{min-height:58px;padding-block:5px}.home .dash{min-height:44px}.home .btn.big{min-height:56px}.home .grow{flex-basis:0}
 
 /* 입력 */
 .step{width:44px;height:44px;border-radius:22px;background:var(--card2);font-size:22px}

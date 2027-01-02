@@ -2,7 +2,7 @@
 import * as E from './engine.js';
 import { load, save, migrate, copySetting, SCHEMA } from './store.js';
 import { POPULAR, NEW_EXERCISE, LIMITS } from './defaults.js';
-import { play, hush, unlockSound } from './voice.js';
+import { play, hush, unlockSound, setVolume } from './voice.js';
 
 const C = 791.7; // 진행 링 둘레 (r=126)
 const ICON = {
@@ -16,7 +16,8 @@ const ICON = {
 };
 
 /* ---------- 상태 ---------- */
-let data = load();          // { schema, current, presets } — 저장되는 것
+let data = load();          // { schema, volume, current, presets } — 저장되는 것
+setVolume(data.volume);
 let run = null;             // 진행 중인 루틴 (engine.js)
 const ui = { view: 'home', edit: -1, pname: '', cap: '', msg: '', summary: null };
 const cur = () => data.current;
@@ -113,6 +114,7 @@ const V = {
   home() {
     const s = cur(), n = s.routine.length;
     const step = (lab, act, v, u, d, what) => `<div><div class="sm mut">${lab}</div><div class="row stp"><button class="ic" data-act="${act}" data-d="${-d}" aria-label="${what} 줄이기">−</button><span class="num">${v}<span class="sm mut">${u}</span></span><button class="ic" data-act="${act}" data-d="${d}" aria-label="${what} 늘리기">+</button></div></div>`;
+    const vol = (lab, k) => `<div class="row"><span class="sm mut">${lab}</span><button class="ic" data-act="vol" data-k="${k}" data-d="-10" aria-label="${lab} 작게" ${s.voice && data.volume[k] > 0 ? '' : 'disabled'}>−</button><span class="num">${data.volume[k]}</span><button class="ic" data-act="vol" data-k="${k}" data-d="10" aria-label="${lab} 크게" ${s.voice && data.volume[k] < 100 ? '' : 'disabled'}>+</button></div>`;
     return `<div class="v home">
  <div class="row between" style="align-items:flex-end"><div><div class="sm mut">${esc(s.name)}</div><h1>오늘의 루틴</h1></div><button class="btn" data-act="go" data-v="presets">설정 저장</button></div>
  <div class="card sum"><div><div class="sm mut">설정 동작</div><div class="num">${n}<span class="sm mut"> 개</span></div></div><div><div class="sm mut">예상 시간</div><div class="num">${fmt(E.totalDur(s.routine, s.rest, s.sets))}</div></div>
@@ -121,7 +123,8 @@ const V = {
  <div style="display:flex;flex-direction:column;gap:8px">${s.routine.map((e, i) => `<button class="item" data-act="edit" data-i="${i}"><span class="num idx">${String(i + 1).padStart(2, '0')}</span><span style="flex:1;display:flex;flex-direction:column;gap:2px"><b>${esc(e.name)}</b><span class="xs mut">${spec(e)}</span></span><span class="num sm mut">${fmt(E.exDur(e))}</span>${ICON.chev}</button>`).join('')}
  <button class="dash" data-act="go" data-v="add">+ 동작 추가</button></div>
  <div class="grow"></div>
- <div class="row between" style="min-height:44px"><span class="row">${ICON.spk} 음성·벨 가이드</span><button data-act="voice" aria-label="음성·벨 가이드 ${s.voice ? '끄기' : '켜기'}" style="background:transparent;padding:7px 0"><span class="tog ${s.voice ? 'on' : ''}"><i></i></span></button></div>
+ <div class="snd"><div class="guide"><span>음성·벨<br>가이드</span><button data-act="voice" aria-label="음성·벨 가이드 ${s.voice ? '끄기' : '켜기'}" style="background:transparent;padding:7px 0"><span class="tog ${s.voice ? 'on' : ''}"><i></i></span></button></div>
+  <div class="vols">${vol('목소리', 'voice')}${vol('벨', 'bell')}</div></div>
  <button class="btn pri big" data-act="start" ${n ? '' : 'disabled'}>루틴 시작</button></div>`;
   },
 
@@ -246,7 +249,7 @@ function exportFile() {
 $('importFile').addEventListener('change', async (ev) => {
   const f = ev.target.files[0]; ev.target.value = '';
   if (!f) return;
-  try { data = migrate(JSON.parse(await f.text())); persist(); ui.msg = `설정을 가져왔습니다 (저장된 설정 ${data.presets.length}개).`; }
+  try { data = migrate(JSON.parse(await f.text())); setVolume(data.volume); persist(); ui.msg = `설정을 가져왔습니다 (저장된 설정 ${data.presets.length}개).`; }
   catch (e) { ui.msg = '가져오지 못했습니다: ' + (e instanceof SyntaxError ? '설정 파일이 아닙니다' : e.message); }
   render();
 });
@@ -258,6 +261,10 @@ const ACT = {
   },
   mode(b) { cur().mode = b.dataset.m; persist(); render(); },
   voice() { cur().voice = !cur().voice; if (!cur().voice) hush(); persist(); render(); },
+  vol(b) { // 바꿀 때마다 그 크기로 한 번 들려준다
+    const k = b.dataset.k; data.volume[k] = clamp(data.volume[k] + +b.dataset.d, LIMITS.volume);
+    setVolume(data.volume); persist(); render(); play([k === 'bell' ? B.start : { say: '목소리' }]);
+  },
   sets(b) { cur().sets = clamp(cur().sets + +b.dataset.d, LIMITS.sets); persist(); render(); },
   rest(b) { cur().rest = clamp(cur().rest + +b.dataset.d, LIMITS.rest); persist(); render(); },
   edit(b) { ui.edit = +b.dataset.i; ui.view = 'edit'; render(); },

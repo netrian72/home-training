@@ -14,5 +14,8 @@ export const DEFAULT_ROUTINE = [
   { name: '런지', ready: 3, reps: 20, rep: 4, gap: 2, speed: 1 },
 ];
 
+// 소리 크기(%). 벨은 70이 목소리와 맞춘 기준이다.
+export const DEFAULT_VOLUME = { voice: 100, bell: 70 };
+
 // 입력 허용 범위 [최소, 최대]
-export const LIMITS = { ready: [0, 60], reps: [1, 200], rep: [1, 600], gap: [0, 600], rest: [0, 300], sets: [1, 20] };
+export const LIMITS = { ready: [0, 60], reps: [1, 200], rep: [1, 600], gap: [0, 600], rest: [0, 300], sets: [1, 20], volume: [0, 100] };

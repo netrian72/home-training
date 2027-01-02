@@ -149,3 +149,9 @@ test('동작이 어떻게 끝났는지 알려 준다(안내 소리를 고르는 
   r = begin(c); E.tick(r, c, 1); assert.equal(E.completeExercise(r, c)[0].how, 'early');
   c = cfg('manual'); r = begin(c); E.tick(r, c, 100); assert.equal(E.completeExercise(r, c)[0].how, 'waited');
 });
+
+test('설정: 소리 크기가 없던 예전 설정은 기본값으로, 벗어난 값은 범위 안으로 읽는다', () => {
+  const cur = { routine: [] };
+  assert.deepEqual(migrate({ schema: 3, current: cur }).volume, { voice: 100, bell: 70 });
+  assert.deepEqual(migrate({ schema: 4, current: cur, volume: { voice: 0, bell: 500 } }).volume, { voice: 0, bell: 100 });
+});
