@@ -24,11 +24,11 @@ test('속도 배율은 횟수당 시간과 간격을 함께 줄인다', () => {
 test('자동: 횟수 → 휴식 → 다음 동작 → 종료 순으로 넘어간다', () => {
   const c = cfg(); const r = begin(c);
   assert.equal(r.rep, 1);                                // 시작하자마자 1회
-  assert.deepEqual(types(E.tick(r, c, 4)), []);
+  assert.deepEqual(E.tick(r, c, 4), [{ type: 'repEnd', n: 1 }]); // 간격이 시작될 때 1회 종료
   assert.equal(r.rep, 1); assert.equal(r.phase, 'gap');
   assert.deepEqual(E.tick(r, c, 2), [{ type: 'rep', n: 2 }]); // 2회가 시작될 때 센다
   assert.equal(r.phase, 'rep'); assert.equal(r.left, 4);
-  assert.deepEqual(types(E.tick(r, c, 10)), ['rep', 'exDone']);
+  assert.deepEqual(types(E.tick(r, c, 10)), ['repEnd', 'rep', 'exDone']);
   assert.equal(r.phase, 'rest'); assert.equal(r.done[0].reps, 3); assert.equal(r.done[0].time, 16);
   assert.ok(types(E.tick(r, c, 30)).includes('exStart'));
   assert.equal(r.i, 1); assert.equal(r.phase, 'rep');
@@ -77,7 +77,7 @@ test('강제 넘김: 동작 완료는 도중에도, 바로 시작은 휴식 중�
 
 test('휴식 0초면 쉬지 않고 바로 다음 동작', () => {
   const c = cfg('auto', 0); const r = begin(c);
-  assert.deepEqual(types(E.tick(r, c, 16)), ['rep', 'rep', 'exDone', 'exStart', 'go']);
+  assert.deepEqual(types(E.tick(r, c, 16)), ['repEnd', 'rep', 'repEnd', 'rep', 'exDone', 'exStart', 'go']);
 });
 
 test('간격 0초여도 매 회가 시작될 때 한 번씩 센다', () => {
@@ -141,4 +141,11 @@ test('목표 세트: 수동 진행에서도 다음 세트로 넘어가고, 동�
   assert.deepEqual(E.completeExercise(r, c)[0].next, { i: 0, set: 2 });
   E.startNext(r, c); E.tick(r, c, 100);
   assert.deepEqual(types(E.completeExercise(r, c)), ['finished']);
+});
+
+test('동작이 어떻게 끝났는지 알려 준다(안내 소리를 고르는 데 쓴다)', () => {
+  let c = cfg(); let r = begin(c);
+  assert.equal(E.tick(r, c, 16).at(-1).how, 'auto');
+  r = begin(c); E.tick(r, c, 1); assert.equal(E.completeExercise(r, c)[0].how, 'early');
+  c = cfg('manual'); r = begin(c); E.tick(r, c, 100); assert.equal(E.completeExercise(r, c)[0].how, 'waited');
 });

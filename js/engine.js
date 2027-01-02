@@ -59,8 +59,10 @@ export function skipReady(run, cfg) {
 }
 
 // 현재 동작을 끝낸다. 자동 종료와 "동작 완료" 버튼(강제 넘김)이 함께 쓴다.
-export function completeExercise(run, cfg) {
+// how: 'auto' 목표 횟수를 채워 자동으로 끝남, 'waited' 목표를 채우고 기다리다 버튼을 누름, 'early' 도중에 버튼을 누름
+export function completeExercise(run, cfg, auto = false) {
   if (!['rep', 'gap', 'wait'].includes(run.phase)) return [];
+  const how = auto ? 'auto' : run.phase === 'wait' ? 'waited' : 'early';
   run.done[run.i] = { reps: run.rep, time: run.exEl };
   const sum = run.sum[run.i] || { reps: 0, time: 0 };
   run.sum[run.i] = { reps: sum.reps + run.rep, time: sum.time + run.exEl };
@@ -68,9 +70,9 @@ export function completeExercise(run, cfg) {
   run.paused = false;
   if (!next) {
     run.phase = 'finished';
-    return [{ type: 'finished' }];
+    return [{ type: 'finished', how }];
   }
-  const ev = [{ type: 'exDone', i: run.i, set: run.set, next }];
+  const ev = [{ type: 'exDone', i: run.i, set: run.set, next, how }];
   if (cfg.mode === 'auto') {
     if (cfg.rest <= 0) return ev.concat(startExercise(run, cfg, next.i, next.set));
     run.phase = 'rest';
@@ -111,10 +113,11 @@ export function tick(run, cfg, dt) {
       run.left -= step; run.exEl += step; run.totEl += step; dt -= step;
       if (run.left > 1e-9) break;
       if (run.phase === 'rep' && run.rep >= e.reps) {
-        if (cfg.mode === 'auto') ev.push(...completeExercise(run, cfg));
+        if (cfg.mode === 'auto') ev.push(...completeExercise(run, cfg, true));
         else { run.phase = 'wait'; ev.push({ type: 'goal' }); }
       } else if (run.phase === 'rep' && e.gap > 0) {
         run.phase = 'gap'; run.left = e.gap / e.speed;
+        ev.push({ type: 'repEnd', n: run.rep });
       } else {
         run.phase = 'rep'; run.left = e.rep / e.speed;
         ev.push({ type: 'rep', n: ++run.rep });

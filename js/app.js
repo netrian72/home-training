@@ -1,8 +1,8 @@
-// 화면과 입력 처리. 타이머 규칙은 engine.js, 저장은 store.js, 음성은 voice.js에 있다.
+// 화면과 입력 처리. 타이머 규칙은 engine.js, 저장은 store.js, 목소리와 벨은 voice.js에 있다.
 import * as E from './engine.js';
 import { load, save, migrate, copySetting, SCHEMA } from './store.js';
 import { POPULAR, NEW_EXERCISE, LIMITS } from './defaults.js';
-import { speak, hush } from './voice.js';
+import { play, hush, unlockSound } from './voice.js';
 
 const C = 791.7; // 진행 링 둘레 (r=126)
 const ICON = {
@@ -29,11 +29,16 @@ const clamp = (v, [lo, hi]) => Math.min(hi, Math.max(lo, v));
 const spec = (e) => (e.ready ? `준비 ${e.ready}초 · ` : '') + `${e.reps}회 · 회당 ${e.rep}초 · 간격 ${e.gap}초` + (e.speed !== 1 ? ` · ${e.speed}×` : '');
 const modeLabel = (m) => (m === 'auto' ? '자동' : '수동');
 
-function say(text) {
-  ui.cap = text;
-  const c = $('cap'); if (c) c.textContent = text;
-  if (cur().voice) speak(text);
+// 안내를 순서대로 재생한다. 벨은 B.start처럼, 목소리는 글자로 적는다. 화면 자막에는 글자만 모아 보여 준다.
+const B = { start: { bell: 'start', wait: 250 }, end: { bell: 'end', wait: 450 }, done: { bell: 'done', wait: 900 } };
+let mute = false;
+function say(...steps) {
+  const text = steps.filter((s) => typeof s === 'string').join('. ');
+  if (text) { ui.cap = text; const c = $('cap'); if (c) c.textContent = text; }
+  if (cur().voice && !mute) play(steps.map((s) => (typeof s === 'string' ? { say: s } : s)));
 }
+// 동작이 끝났을 때: (마지막 회 종료 벨) → "동작 완료" → 완료 벨. 수동 진행에서 이미 안내했으면 생략한다.
+const doneSteps = (how) => (how === 'waited' ? [] : [...(how === 'auto' ? [B.end] : []), '동작 완료', B.done]);
 
 /* ---------- 화면 꺼짐 방지 ---------- */
 let wake = null;
@@ -46,31 +51,37 @@ async function keepAwake(on) {
 document.addEventListener('visibilitychange', () => { if (run && document.visibilityState === 'visible') keepAwake(true); });
 
 /* ---------- 진행 ---------- */
-function handle(events) {
-  for (const ev of events) {
+// late: 화면이 꺼졌다 돌아와 밀린 일을 한꺼번에 처리하는 경우. 지나간 벨과 음성은 내지 않고 마지막 것만 낸다.
+function handle(events, late = false) {
+  for (const [k, ev] of events.entries()) {
+    mute = late && k < events.length - 1;
     const r = cur().routine;
     if (ev.type === 'exStart') { ui.view = 'run'; render(); if (ev.ready > 3) say(`${r[ev.i].name} ${r[ev.i].reps}회, 준비하세요`); }
     else if (ev.type === 'readyTick') say(String(ev.sec));
-    else if (ev.type === 'go') say(r[ev.i].ready ? `시작! ${r[ev.i].name} ${r[ev.i].reps}회` : `${r[ev.i].name} ${r[ev.i].reps}회, 시작합니다. 1`);
-    else if (ev.type === 'rep') say(String(ev.n));
-    else if (ev.type === 'goal') { render(); say('목표 횟수 완료. 동작 완료 버튼을 눌러 주세요'); }
+    else if (ev.type === 'go') say(B.start, '1');
+    else if (ev.type === 'rep') say(B.start, String(ev.n));
+    else if (ev.type === 'repEnd') say(B.end);
+    else if (ev.type === 'goal') { render(); say(...doneSteps('auto'), '대기. 동작 완료 버튼을 눌러 주세요'); }
     else if (ev.type === 'exDone') {
       const newSet = ev.next.set !== ev.set;
-      const done = newSet ? `${ev.set}세트 완료` : `${r[ev.i].name} 완료`, n = (newSet ? `${ev.next.set}세트 ` : '') + r[ev.next.i].name;
+      const nx = r[ev.next.i], n = `다음은 ${newSet ? `${ev.next.set}세트 ` : ''}${nx.name} ${nx.reps}회`;
       // 화면이 꺼졌다 돌아와 여러 단계가 한꺼번에 지나갔으면 이미 끝난 휴식 화면은 그리지 않는다
       if (['rest', 'restwait'].includes(run.phase)) { ui.view = 'rest'; render(); }
-      say(cur().mode === 'auto' && cur().rest > 0 ? `${done}. ${cur().rest}초 휴식 후 ${n} 시작합니다` : `${done}. 다음은 ${n}입니다`);
+      if (cur().mode === 'auto' && cur().rest <= 0) say(B.done); // 쉬지 않고 이어질 때는 말할 틈이 없어 벨만 낸다
+      else say(...doneSteps(ev.how), ...(newSet ? [`${ev.set}세트 완료`] : []), cur().mode === 'auto' ? `${cur().rest}초 대기` : '대기', n);
     }
     else if (ev.type === 'restTick') { if (!r[ev.next.i].ready) say(String(ev.sec)); } // 준비 카운트가 있으면 3-2-1을 두 번 세지 않는다
     else if (ev.type === 'finished') {
       ui.summary = { time: run.totEl, done: run.sum.slice() };
       run = null; keepAwake(false); ui.view = 'done'; render();
-      say(`${cur().sets > 1 ? `목표 ${cur().sets}세트를` : '오늘의 루틴을'} 모두 완료했습니다. 수고하셨습니다`);
+      say(...doneSteps(ev.how), `${cur().sets > 1 ? `목표 ${cur().sets}세트를` : '오늘의 루틴을'} 모두 완료했습니다. 수고하셨습니다`);
     }
   }
+  mute = false;
 }
 function startRoutine() {
   if (!cur().routine.length) return;
+  if (cur().voice) unlockSound();
   run = E.createRun(); keepAwake(true);
   handle(E.startExercise(run, cur(), 0));
 }
@@ -80,7 +91,7 @@ let last = performance.now();
 setInterval(() => {
   const now = performance.now(), dt = (now - last) / 1000; last = now;
   if (!run) return;
-  handle(E.tick(run, cur(), dt));
+  handle(E.tick(run, cur(), dt), dt > 2);
   live();
 }, 100);
 
@@ -89,7 +100,7 @@ const header = (title) => `<div class="row" style="margin-left:-10px;gap:2px"><b
 const capHtml = () => `<div class="cap"><span style="color:${cur().voice ? 'var(--ac)' : 'var(--mut)'};display:flex">${ICON.spk}</span><span id="cap" class="${cur().voice ? '' : 'mut'}">${esc(ui.cap)}</span></div>`;
 const bars = (doneTo, c) => `<div class="bars">${cur().routine.map((_, i) => `<i class="${i < doneTo ? 'd' : i === c ? 'c' : ''}"></i>`).join('')}</div>`;
 const topBar = (label) => `<div class="row between"><div class="row"><span class="num" style="color:var(--ac);font-size:15px">${label}</span>${cur().sets > 1 ? `<span class="chip set">${run.set} / ${cur().sets} 세트</span>` : ''}<span class="chip">${modeLabel(cur().mode)}</span></div>
-  <div class="row" style="gap:0;margin-right:-10px"><button class="ic" data-act="voice" aria-label="음성 가이드 ${cur().voice ? '끄기' : '켜기'}" style="color:${cur().voice ? 'var(--ac)' : 'var(--mut)'}">${ICON.spk}</button><button class="ic" data-act="quit" aria-label="루틴 종료">${ICON.x}</button></div></div>`;
+  <div class="row" style="gap:0;margin-right:-10px"><button class="ic" data-act="voice" aria-label="음성·벨 가이드 ${cur().voice ? '끄기' : '켜기'}" style="color:${cur().voice ? 'var(--ac)' : 'var(--mut)'}">${ICON.spk}</button><button class="ic" data-act="quit" aria-label="루틴 종료">${ICON.x}</button></div></div>`;
 function sideHtml() {
   return `<aside class="side"><div class="row between" style="min-height:44px"><b style="font-size:18px">오늘의 루틴</b><span class="chip">${modeLabel(cur().mode)}</span></div>` +
     cur().routine.map((e, i) => {
@@ -110,7 +121,7 @@ const V = {
  <div style="display:flex;flex-direction:column;gap:8px">${s.routine.map((e, i) => `<button class="item" data-act="edit" data-i="${i}"><span class="num idx">${String(i + 1).padStart(2, '0')}</span><span style="flex:1;display:flex;flex-direction:column;gap:2px"><b>${esc(e.name)}</b><span class="xs mut">${spec(e)}</span></span><span class="num sm mut">${fmt(E.exDur(e))}</span>${ICON.chev}</button>`).join('')}
  <button class="dash" data-act="go" data-v="add">+ 동작 추가</button></div>
  <div class="grow"></div>
- <div class="row between" style="min-height:44px"><span class="row">${ICON.spk} 음성 가이드</span><button data-act="voice" aria-label="음성 가이드 ${s.voice ? '끄기' : '켜기'}" style="background:transparent;padding:7px 0"><span class="tog ${s.voice ? 'on' : ''}"><i></i></span></button></div>
+ <div class="row between" style="min-height:44px"><span class="row">${ICON.spk} 음성·벨 가이드</span><button data-act="voice" aria-label="음성·벨 가이드 ${s.voice ? '끄기' : '켜기'}" style="background:transparent;padding:7px 0"><span class="tog ${s.voice ? 'on' : ''}"><i></i></span></button></div>
  <button class="btn pri big" data-act="start" ${n ? '' : 'disabled'}>루틴 시작</button></div>`;
   },
 
